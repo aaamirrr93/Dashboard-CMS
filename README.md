@@ -1,36 +1,127 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Forma CMS — Next.js dashboard
 
-## Getting Started
+An independently implemented Next.js App Router rebuild of the Figma Make
+`headless-dashboard` React prototype. The original repository is used only as a
+visual and functional reference; none of its source files were migrated.
 
-First, run the development server:
+## Stack
+
+Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS v4 · shadcn/ui
+(base-ui primitives) · React Hook Form · Zod · next-themes · Lucide React
+
+## Getting started
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev     # http://localhost:3000
+npm run build   # production build
+npm run start   # serve the production build
+npm run lint    # eslint
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Routes
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Route | Screen |
+| --- | --- |
+| `/` | Dashboard |
+| `/content` | Content Manager (list + generated entry editor) |
+| `/page-builder` | Page Builder (Dynamic Zone blocks) |
+| `/media` | Media Library |
+| `/content-types` | Content Types (schema modeling) |
+| `/component-builder` | Components (reusable field groups) |
+| `/review-queue` | Review Queue |
+| `/scheduled-publications` | Scheduled Publications |
+| `/menus` | Menus |
+| `/locales` | Locales |
+| `/settings` | Settings |
+| `/users` | Users |
+| `/roles` | Roles & Permissions |
+| `/api-management` | API Management |
+| `/webhooks` | Webhooks |
+| `/activity-logs` | Activity Logs |
+| `/sign-in` | Prototype sign-in / forgot password / reset password |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+`Content Types`, `Components`, `Settings`, `Users`, `Roles & Permissions`,
+`API Management` and `Webhooks` are restricted to the Administrator preview role
+(the rest of the screens stay available). The profile menu lets you preview the
+workspace as Administrator, Editor or Author.
 
-## Learn More
+## Project structure
 
-To learn more about Next.js, take a look at the following resources:
+```
+app/
+  layout.tsx                 root layout: fonts, metadata, theme + workspace providers
+  globals.css                Tailwind v4 theme, shadcn tokens, Forma design tokens
+  providers/theme-provider.tsx
+  sign-in/                   prototype auth screen
+  (workspace)/               app shell routes (sidebar + header + footer)
+    (admin)/                 administrator-only route group with RoleGate
+components/
+  ui/                        shadcn/ui primitives
+  layout/                    app shell, sidebar, header, footer, search, account dialogs
+  shared/                    icon registry, logo, page header, badge, avatar, modal, form fields
+config/navigation.ts         navigation, descriptions and role rules
+features/
+  workspace/                 workspace provider (toasts, logs, unread state)
+  dashboard/ content/ content-modeling/ media/ page-builder/ publishing/ administration/ auth/
+lib/
+  seed-data.ts               seed snapshot: schemas, entries, assets, workspace config
+  workspace-store.ts         async external store: load, optimistic buffers, write queue
+  content/
+    repository.ts            backend-agnostic ContentRepository contract
+    local-storage-repository.ts  the only module that touches localStorage
+    migrations.ts            versioned snapshot creation, legacy migration, recovery
+    values.ts                content value helpers (coercion, formatting, block ids)
+    index.ts                 repository singleton factory
+  utils.ts
+schemas/
+  content.ts                 entry-data validator and defaults generated from a Schema
+  forms.ts                   Zod schemas and the declarative form builder
+types/
+  content.ts                 canonical typed content model (single source of truth)
+  workspace.ts               presentation aliases (Schema, Entry, Role, nav types)
+public/icons/                original favicon
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Behaviour and data
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The prototype is entirely client-side, but every screen reads and writes through
+a backend-agnostic repository (`lib/content/repository.ts`). Its only
+implementation today is `createLocalStorageRepository`, and it is the only
+module that touches `localStorage`; swapping in an HTTP client is a single-module
+change and the views do not move.
 
-## Deploy on Vercel
+Workspace content persists under `forma-workspace-v2` as one versioned snapshot
+(schemas, entries, assets, config, preview role and migration records). The
+legacy prototype keys (`forma-schemas`, `forma-entries`, `forma-role`) are read
+once and migrated: strings, lists, numbers, booleans, media names and relations
+are coerced into their typed values, anything unresolvable is preserved under
+internal `__legacy*` keys, block instances receive stable ids, and a migration
+record is appended. Legacy keys are never rewritten. An unreadable v2 payload is
+copied to `forma-workspace-v2-corrupt`, and the workspace is rebuilt from the
+legacy keys, or from the seed when none are usable.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+The store loads once on mount, keeps a module-level optimistic buffer so two
+synchronous saves compose, commits a collection only after the repository write
+resolves, and reports write failures through the toast channel. `setEntries`,
+`setSchemas` and `setConfig` return promises; a reader that does not await one
+keeps seeing the last persisted snapshot. Workspace config (roles, locales,
+menus, users and settings) saves through the same seam, so administrative edits
+persist with the rest of the workspace.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Entry editors are generated from the schema: `schemas/content.ts` builds the
+validator and defaults for a content type, and `DynamicForm` renders and writes
+typed values (`AssetRef`, `EntryRef`, block instances, numbers, booleans, lists).
+The remaining forms use React Hook Form with Zod resolvers and `z.infer` types,
+including media metadata, settings, content-type/field dialogs and the sign-in
+screens.
+
+## Known limitations
+
+- No backend, database, authentication, scheduler, email or external API is
+  connected. Every save action is stored locally and reported through a toast.
+- API client tokens are demonstrative strings, and webhook deliveries are
+  simulated; no network requests are made.
+- Media uploads live only in the current browser session (object URLs).
+- Dashboard and record timestamps reproduce the reference prototype's fixed
+  sample dates rather than live data.

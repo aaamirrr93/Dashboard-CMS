@@ -1,0 +1,10 @@
+import type { Metadata } from "next";
+import { RolesView } from "@/features/administration/roles-view";
+
+export const metadata: Metadata = {
+  title: "Roles & Permissions",
+};
+
+export default function RolesPage() {
+  return <RolesView />;
+}

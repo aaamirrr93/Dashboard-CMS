@@ -1,0 +1,232 @@
+"use client";
+
+import { useState } from "react";
+import { Avatar } from "@/components/shared/avatar";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { EmptyState } from "@/components/shared/empty-state";
+import { Icon } from "@/components/shared/icon";
+import { Modal } from "@/components/shared/modal";
+import { PageHeader, Panel } from "@/components/shared/page-header";
+import { SearchField } from "@/components/shared/search-field";
+import { StatusBadge } from "@/components/shared/status-badge";
+import { Button } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useWorkspace } from "@/features/workspace/workspace-provider";
+import { formatContentValue } from "@/lib/content/values";
+import type { EntryStatus } from "@/types/content";
+
+export function ReviewQueueView() {
+  const { entries, setEntries, notify } = useWorkspace();
+  const [search, setSearch] = useState("");
+  const [dialog, setDialog] = useState("");
+  const [selectedId, setSelectedId] = useState(0);
+
+  const rows = entries.filter(
+    (entry) =>
+      entry.status === "In Review" &&
+      entry.title.toLowerCase().includes(search.toLowerCase()),
+  );
+  const selected = entries.find((entry) => entry.id === selectedId);
+
+  function changeStatus(status: EntryStatus) {
+    void setEntries((current) =>
+      current.map((entry) =>
+        entry.id === selectedId
+          ? { ...entry, status, updated: "Just now" }
+          : entry,
+      ),
+    );
+    notify(`Entry ${status.toLowerCase()} locally`);
+    setDialog("");
+  }
+
+  return (
+    <>
+      <PageHeader
+        title="Review Queue"
+        eyebrow="Publishing"
+        description="Give great content the final review it deserves."
+      />
+
+      <Panel>
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="w-full md:w-80">
+            <SearchField
+              value={search}
+              onChange={setSearch}
+              placeholder="Search review queue..."
+            />
+          </div>
+          <Button
+            variant="app"
+            size="app"
+            onClick={() => setDialog("Filter records")}
+          >
+            <Icon name="filter" size={16} />
+            Filters
+          </Button>
+        </div>
+
+        <Table>
+          <TableHeader>
+            <TableRow className="border-line bg-canvas hover:bg-canvas">
+              {[
+                "Content",
+                "Submitted by",
+                "Submitted",
+                "Workflow stage",
+                "Reviewer",
+                "",
+              ].map((heading, index) => (
+                <TableHead
+                  key={index}
+                  className="px-5 py-3.5 text-start font-medium"
+                >
+                  {heading}
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((entry) => (
+              <TableRow key={entry.id} className="border-line">
+                <TableCell className="px-5 py-5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(entry.id);
+                      setDialog("Review content");
+                    }}
+                    className="text-start font-medium"
+                  >
+                    {entry.title}
+                    <span className="mt-1 block text-xs font-normal text-subtle">
+                      {entry.type} · Version 1 · {entry.locale}
+                    </span>
+                  </button>
+                </TableCell>
+                <TableCell className="px-5">
+                  <span className="flex items-center gap-2">
+                    <Avatar name={entry.author} small />
+                    {entry.author}
+                  </span>
+                </TableCell>
+                <TableCell className="px-5 text-xs text-subtle">
+                  Oct 21, 2025
+                </TableCell>
+                <TableCell className="px-5">
+                  <StatusBadge status="In Review" />
+                </TableCell>
+                <TableCell className="px-5 text-xs">Alex Morgan</TableCell>
+                <TableCell className="pe-4">
+                  <Button
+                    variant="app"
+                    size="app"
+                    onClick={() => {
+                      setSelectedId(entry.id);
+                      setDialog("Review content");
+                    }}
+                  >
+                    Open review
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+
+        {rows.length === 0 && (
+          <EmptyState
+            title="You’re all caught up"
+            description="New items will appear here as your content moves through the publishing workflow."
+          />
+        )}
+
+        <div className="border-t border-line p-4 text-xs text-subtle">
+          {rows.length} entries awaiting review · Local prototype
+        </div>
+      </Panel>
+
+      {dialog === "Review content" && (
+        <Modal title="Review content" open onOpenChange={() => setDialog("")}>
+          <div className="space-y-5">
+            <StatusBadge status="In Review" />
+            <h3 className="text-xl font-semibold">{selected?.title}</h3>
+            <p className="text-sm leading-7 text-subtle">
+              {formatContentValue(selected?.data.Summary) ||
+                "This content version has been submitted for editorial review."}
+            </p>
+            <div className="rounded-lg bg-canvas p-4 text-sm">
+              <p>Version 1 · Submitted by {selected?.author}</p>
+              <p className="mt-2 text-xs text-subtle">
+                Assigned to Alex Morgan · Editorial approval
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="danger"
+                size="app"
+                onClick={() => setDialog("Reject content")}
+              >
+                Reject
+              </Button>
+              <Button
+                variant="brand"
+                size="app"
+                onClick={() => changeStatus("Published")}
+              >
+                Approve version
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {dialog === "Reject content" && (
+        <ConfirmDialog
+          title="Reject content"
+          open
+          onOpenChange={() => setDialog("")}
+          description="Explain what needs to change. The entry returns to draft so the author can revise it."
+          confirmLabel="Reject and return to draft"
+          danger
+          fields={[
+            {
+              name: "reason",
+              label: "Rejection reason",
+              type: "textarea",
+              required: true,
+              placeholder: "Explain what needs to change...",
+            },
+          ]}
+          onSubmit={() => changeStatus("Draft")}
+        />
+      )}
+
+      {dialog === "Filter records" && (
+        <ConfirmDialog
+          title="Filter records"
+          open
+          onOpenChange={() => setDialog("")}
+          description="Search the review queue by content title."
+          confirmLabel="Apply filter"
+          fields={[
+            {
+              name: "query",
+              label: "Search by name",
+              defaultValue: search,
+            },
+          ]}
+          onSubmit={(values) => setSearch(values.query)}
+        />
+      )}
+    </>
+  );
+}
