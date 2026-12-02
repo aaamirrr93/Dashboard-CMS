@@ -22,6 +22,9 @@ import { createId } from "@/lib/content/values";
 import { formatDateTime } from "@/lib/format";
 import type { Webhook, WebhookDelivery } from "@/types/content";
 
+/** Deliveries are capped so a long-lived local workspace cannot grow without bound. */
+const MAX_DELIVERIES = 50;
+
 const events = [
   "content.created",
   "content.updated",
@@ -66,7 +69,10 @@ export function WebhooksView() {
     void setWebhooks((current) =>
       current.map((webhook) =>
         webhook.id === webhookId
-          ? { ...webhook, deliveries: [next, ...webhook.deliveries] }
+          ? {
+              ...webhook,
+              deliveries: [next, ...webhook.deliveries].slice(0, MAX_DELIVERIES),
+            }
           : webhook,
       ),
     );

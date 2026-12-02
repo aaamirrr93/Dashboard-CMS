@@ -1,18 +1,25 @@
 import type { Metadata } from "next";
-import { DM_Sans, Geist_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { ThemeProvider } from "@/app/providers/theme-provider";
 import { WorkspaceProvider } from "@/features/workspace/workspace-provider";
 import "./globals.css";
 
-const dmSans = DM_Sans({
+/**
+ * Fonts are bundled from `app/fonts` instead of fetched from Google Fonts at
+ * build time, so `next build` works without network access.
+ */
+const dmSans = localFont({
+  src: "./fonts/dm-sans-latin.woff2",
   variable: "--font-dm-sans",
-  subsets: ["latin"],
+  weight: "100 1000",
   display: "swap",
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: "./fonts/geist-mono-latin.woff2",
   variable: "--font-geist-mono",
-  subsets: ["latin"],
+  weight: "100 900",
+  display: "swap",
 });
 
 export const metadata: Metadata = {

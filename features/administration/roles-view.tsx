@@ -10,6 +10,7 @@ import {
   PERMISSION_ACTION_LABELS,
   PERMISSION_MODULE_LABELS,
   emptyPermissions,
+  hasPermission,
   roleIdFromName,
 } from "@/lib/permissions";
 import {
@@ -36,9 +37,21 @@ export function RolesView() {
   const permissions =
     draft?.roleId === role?.id ? draft.permissions : role?.permissions;
   const [dialog, setDialog] = useState("");
+  const readOnly = role?.id === "super-admin";
+  const candidateRoles =
+    role && permissions
+      ? roles.map((item) =>
+          item.id === role.id ? { ...item, permissions } : item,
+        )
+      : roles;
+  const wouldLockOut =
+    !!role &&
+    !!permissions &&
+    !readOnly &&
+    !candidateRoles.some((item) => hasPermission(item, "roles", "manage"));
 
   function toggle(moduleName: PermissionModule, action: PermissionAction) {
-    if (!role) return;
+    if (!role || readOnly) return;
     const current = permissions ?? emptyPermissions();
     const granted = current[moduleName] ?? [];
     setDraft({
@@ -53,7 +66,13 @@ export function RolesView() {
   }
 
   function savePermissions() {
-    if (!role || !permissions) return;
+    if (!role || !permissions || readOnly) return;
+    if (!candidateRoles.some((item) => hasPermission(item, "roles", "manage"))) {
+      notify(
+        "Save blocked: at least one role must keep Manage on Roles, otherwise nobody could administer the workspace.",
+      );
+      return;
+    }
     void setConfig((current) => ({
       ...current,
       roles: current.roles.map((item) =>
@@ -79,7 +98,12 @@ export function RolesView() {
           <Icon name="plus" size={16} />
           Create role
         </Button>
-        <Button variant="app" size="app" onClick={savePermissions}>
+        <Button
+          variant="app"
+          size="app"
+          disabled={readOnly}
+          onClick={savePermissions}
+        >
           <Icon name="check" size={16} />
           Save permissions
         </Button>
@@ -89,6 +113,23 @@ export function RolesView() {
         Permission preview only. Production authorization must be enforced on
         the server, not just through navigation visibility.
       </div>
+
+      {readOnly && (
+        <div className="mb-5 rounded-lg border border-line bg-elevated p-4 text-sm">
+          <strong>Built-in role.</strong> Super Administrator always keeps full
+          access, so its permissions are read-only.
+        </div>
+      )}
+
+      {wouldLockOut && (
+        <div
+          role="alert"
+          className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200"
+        >
+          Save blocked: at least one role must keep <strong>Manage</strong> on
+          Roles, otherwise nobody could administer the workspace.
+        </div>
+      )}
 
       <div className="grid gap-5 xl:grid-cols-[220px_1fr]">
         <div className="h-fit rounded-[10px] border border-line bg-surface p-3">
@@ -153,6 +194,7 @@ export function RolesView() {
                           type="checkbox"
                           aria-label={`${role?.name ?? "Role"} ${PERMISSION_ACTION_LABELS[action]} ${PERMISSION_MODULE_LABELS[moduleName]}`}
                           className="size-4 accent-violet-600"
+                          disabled={readOnly}
                           checked={
                             permissions?.[moduleName]?.includes(action) ?? false
                           }

@@ -1,10 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  experimental: {
-    agentFeedback: true,
-  },
+  // Cache Components and Partial Prefetching are the documented Next 16 pair;
+  // keep them explicit until the next major enables both by default.
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
