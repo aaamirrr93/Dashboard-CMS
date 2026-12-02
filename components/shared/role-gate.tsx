@@ -7,9 +7,9 @@ import { Icon } from "@/components/shared/icon";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
 
 export function RoleGate({ children }: { children: ReactNode }) {
-  const { role } = useWorkspace();
+  const { isAdmin, roleDefinition } = useWorkspace();
 
-  if (role === "Administrator") return <>{children}</>;
+  if (isAdmin) return <>{children}</>;
 
   return (
     <div className="mx-auto max-w-xl rounded-[10px] border border-line bg-surface p-8 text-center">
@@ -18,8 +18,9 @@ export function RoleGate({ children }: { children: ReactNode }) {
       </span>
       <h1 className="text-lg font-semibold">Not available for this role</h1>
       <p className="mt-2 text-sm leading-6 text-subtle">
-        You are previewing the workspace as an {role}. Administration and content
-        modeling screens are restricted to Administrators. This is a UI
+        You are previewing the workspace as{" "}
+        {roleDefinition?.name ?? "a restricted role"}. Administration and content
+        modeling screens require the Manage permission on Roles. This is a UI
         demonstration, not a security boundary.
       </p>
       <Link

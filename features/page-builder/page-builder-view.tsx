@@ -104,9 +104,9 @@ export function PageBuilderView() {
                   item.id === entry.id
                     ? {
                         ...item,
-                        title: pageName,
                         data: {
                           ...item.data,
+                          page_name: pageName,
                           sections: blocks,
                         },
                         status: "Draft",

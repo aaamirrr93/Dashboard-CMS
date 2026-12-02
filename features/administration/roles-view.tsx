@@ -6,44 +6,62 @@ import { Icon } from "@/components/shared/icon";
 import { PageHeader, Panel } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
-import type { WorkspaceRole } from "@/types/content";
+import {
+  PERMISSION_ACTION_LABELS,
+  PERMISSION_MODULE_LABELS,
+  emptyPermissions,
+  roleIdFromName,
+} from "@/lib/permissions";
+import {
+  PERMISSION_ACTIONS,
+  PERMISSION_MODULES,
+  type PermissionAction,
+  type PermissionModule,
+  type RolePermissions,
+  type WorkspaceRole,
+} from "@/types/content";
 import { cn } from "@/lib/utils";
-
-const actions = ["Read", "Create", "Update", "Delete", "Publish", "Approve", "Manage"];
-const modules = [
-  "Content",
-  "Content Types",
-  "Components",
-  "Media",
-  "Pages",
-  "Publishing",
-  "Users",
-  "Roles",
-  "Menus",
-  "API Management",
-  "Webhooks",
-  "Settings",
-  "Activity Logs",
-];
 
 export function RolesView() {
   const { notify, config, setConfig } = useWorkspace();
   const roles = config.roles;
-  const [role, setRole] = useState(
-    () => config.roles.find((item) => item.id === "Editor")?.id ?? "",
+  const [selectedRoleId, setSelectedRoleId] = useState(
+    () => roles.find((item) => item.id === "editor")?.id ?? roles[0]?.id ?? "",
   );
-  const roleName = roles.find((item) => item.id === role)?.name ?? role;
-  const [checked, setChecked] = useState<Record<string, boolean>>({});
+  const role = roles.find((item) => item.id === selectedRoleId) ?? roles[0];
+  const [draft, setDraft] = useState<{
+    roleId: string;
+    permissions: RolePermissions;
+  } | null>(null);
+  const permissions =
+    draft?.roleId === role?.id ? draft.permissions : role?.permissions;
   const [dialog, setDialog] = useState("");
 
-  function defaultChecked(moduleName: string, action: string) {
-    const moduleIndex = modules.indexOf(moduleName);
-    const actionIndex = actions.indexOf(action);
-    return (
-      roleName.includes("Admin") ||
-      (moduleIndex < 6 &&
-        actionIndex < (roleName === "Editor" ? 5 : 3))
-    );
+  function toggle(moduleName: PermissionModule, action: PermissionAction) {
+    if (!role) return;
+    const current = permissions ?? emptyPermissions();
+    const granted = current[moduleName] ?? [];
+    setDraft({
+      roleId: role.id,
+      permissions: {
+        ...current,
+        [moduleName]: granted.includes(action)
+          ? granted.filter((item) => item !== action)
+          : [...granted, action],
+      },
+    });
+  }
+
+  function savePermissions() {
+    if (!role || !permissions) return;
+    void setConfig((current) => ({
+      ...current,
+      roles: current.roles.map((item) =>
+        item.id === role.id ? { ...item, permissions } : item,
+      ),
+    }));
+    setDraft(null);
+    notify(`${role.name} permissions saved`);
   }
 
   return (
@@ -61,13 +79,7 @@ export function RolesView() {
           <Icon name="plus" size={16} />
           Create role
         </Button>
-        <Button
-          variant="app"
-          size="app"
-          onClick={() =>
-            notify(`${role} permission matrix saved for this session`)
-          }
-        >
+        <Button variant="app" size="app" onClick={savePermissions}>
           <Icon name="check" size={16} />
           Save permissions
         </Button>
@@ -84,10 +96,13 @@ export function RolesView() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setRole(item.id)}
+              onClick={() => {
+                setSelectedRoleId(item.id);
+                setDraft(null);
+              }}
               className={cn(
                 "min-h-14 w-full rounded-md px-3 text-start text-sm",
-                item.id === role
+                item.id === role?.id
                   ? "bg-brand-soft font-medium text-brand"
                   : "text-ink",
               )}
@@ -102,9 +117,10 @@ export function RolesView() {
 
         <Panel>
           <div className="border-b border-line p-5">
-            <h2 className="font-semibold">{role}</h2>
+            <h2 className="font-semibold">{role?.name ?? "Role"}</h2>
             <p className="mt-1 text-sm text-subtle">
-              Configure module-level access and actions.
+              Configure module-level access and actions. Role id:{" "}
+              <code className="text-xs">{role?.id ?? "—"}</code>
             </p>
           </div>
           <div className="overflow-x-auto">
@@ -112,41 +128,38 @@ export function RolesView() {
               <thead className="bg-canvas text-xs text-subtle">
                 <tr>
                   <th className="p-4 text-start">Module</th>
-                  {actions.map((action) => (
+                  {PERMISSION_ACTIONS.map((action) => (
                     <th
                       key={action}
                       className="min-w-20 p-3 text-center font-medium"
                     >
-                      {action}
+                      {PERMISSION_ACTION_LABELS[action]}
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {modules.map((moduleName) => (
-                  <tr className="border-t border-line" key={`${role}-${moduleName}`}>
+                {PERMISSION_MODULES.map((moduleName) => (
+                  <tr
+                    className="border-t border-line"
+                    key={`${role?.id ?? "role"}-${moduleName}`}
+                  >
                     <td className="p-4 font-medium whitespace-nowrap">
-                      {moduleName}
+                      {PERMISSION_MODULE_LABELS[moduleName]}
                     </td>
-                    {actions.map((action) => {
-                      const key = `${role}-${moduleName}-${action}`;
-                      return (
-                        <td className="p-3 text-center" key={action}>
-                          <input
-                            type="checkbox"
-                            aria-label={`${role} ${action} ${moduleName}`}
-                            className="size-4 accent-violet-600"
-                            checked={checked[key] ?? defaultChecked(moduleName, action)}
-                            onChange={(event) =>
-                              setChecked((current) => ({
-                                ...current,
-                                [key]: event.target.checked,
-                              }))
-                            }
-                          />
-                        </td>
-                      );
-                    })}
+                    {PERMISSION_ACTIONS.map((action) => (
+                      <td className="p-3 text-center" key={action}>
+                        <input
+                          type="checkbox"
+                          aria-label={`${role?.name ?? "Role"} ${PERMISSION_ACTION_LABELS[action]} ${PERMISSION_MODULE_LABELS[moduleName]}`}
+                          className="size-4 accent-violet-600"
+                          checked={
+                            permissions?.[moduleName]?.includes(action) ?? false
+                          }
+                          onChange={() => toggle(moduleName, action)}
+                        />
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -178,15 +191,20 @@ export function RolesView() {
           ]}
           onSubmit={(values) => {
             const next: WorkspaceRole = {
-              id: values.name,
+              id: roleIdFromName(
+                values.name,
+                roles.map((item) => item.id),
+              ),
               name: values.name,
               description: values.description || undefined,
+              permissions: emptyPermissions(),
             };
             void setConfig((current) => ({
               ...current,
               roles: [...current.roles, next],
             }));
-            setRole(next.id);
+            setSelectedRoleId(next.id);
+            setDraft(null);
             notify(`${values.name} created`);
           }}
         />

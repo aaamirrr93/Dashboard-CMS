@@ -8,7 +8,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 export function formatRelativeTime(
-  iso: string | undefined,
+  iso: string | null | undefined,
   now: number | null,
 ): string {
   if (!iso) return "—";
@@ -30,7 +30,7 @@ export function formatRelativeTime(
   return formatDate(iso);
 }
 
-export function formatDate(iso: string | undefined): string {
+export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
@@ -41,7 +41,7 @@ export function formatDate(iso: string | undefined): string {
   });
 }
 
-export function formatDateTime(iso: string | undefined): string {
+export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";

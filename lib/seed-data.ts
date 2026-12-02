@@ -1,8 +1,11 @@
 import type { WorkspaceSeed } from "@/lib/content";
+import { ROLE_PRESETS } from "@/lib/permissions";
 import type {
+  ApiClient,
   Asset,
   Entry,
   Schema,
+  Webhook,
   WorkspaceConfig,
 } from "@/types/content";
 
@@ -477,18 +480,10 @@ export const initialAssets: Asset[] = [
 
 export const initialConfig: WorkspaceConfig = {
   roles: [
-    {
-      id: "Super Administrator",
-      name: "Super Administrator",
-      description: "Unrestricted workspace access",
-    },
-    {
-      id: "Administrator",
-      name: "Administrator",
-      description: "Full workspace access",
-    },
-    { id: "Editor", name: "Editor", description: "Manage and publish content" },
-    { id: "Author", name: "Author", description: "Create and edit own content" },
+    { id: "super-admin", ...ROLE_PRESETS["super-admin"] },
+    { id: "administrator", ...ROLE_PRESETS.administrator },
+    { id: "editor", ...ROLE_PRESETS.editor },
+    { id: "author", ...ROLE_PRESETS.author },
   ],
   locales: [
     {
@@ -512,6 +507,7 @@ export const initialConfig: WorkspaceConfig = {
       name: "Main navigation",
       description: "Primary navigation for the public site",
       locale: "en",
+      updatedAt: "2025-10-20T14:00:00.000Z",
       items: [
         { id: "menu-main-home", label: "Home", href: "/", children: [] },
         {
@@ -547,6 +543,7 @@ export const initialConfig: WorkspaceConfig = {
       name: "Footer navigation",
       description: "Secondary links shown in the site footer",
       locale: "en",
+      updatedAt: "2025-10-18T09:30:00.000Z",
       items: [
         {
           id: "menu-footer-privacy",
@@ -569,7 +566,7 @@ export const initialConfig: WorkspaceConfig = {
       id: "user-1",
       name: "Alex Morgan",
       email: "alex.morgan@example.com",
-      roleId: "Administrator",
+      roleId: "administrator",
       active: true,
       createdAt: "2025-08-04T09:00:00.000Z",
       updatedAt: "2025-08-04T09:00:00.000Z",
@@ -579,7 +576,7 @@ export const initialConfig: WorkspaceConfig = {
       id: "user-2",
       name: "Jamie Lee",
       email: "jamie.lee@example.com",
-      roleId: "Editor",
+      roleId: "editor",
       active: true,
       createdAt: "2025-08-12T11:30:00.000Z",
       updatedAt: "2025-08-12T11:30:00.000Z",
@@ -589,7 +586,7 @@ export const initialConfig: WorkspaceConfig = {
       id: "user-3",
       name: "Taylor Smith",
       email: "taylor.smith@example.com",
-      roleId: "Author",
+      roleId: "author",
       active: true,
       createdAt: "2025-09-02T08:15:00.000Z",
       updatedAt: "2025-09-02T08:15:00.000Z",
@@ -599,7 +596,7 @@ export const initialConfig: WorkspaceConfig = {
       id: "user-4",
       name: "Jordan Davis",
       email: "jordan.davis@example.com",
-      roleId: "Editor",
+      roleId: "editor",
       active: true,
       createdAt: "2025-09-15T10:00:00.000Z",
       updatedAt: "2025-09-15T10:00:00.000Z",
@@ -620,9 +617,104 @@ export const initialConfig: WorkspaceConfig = {
   },
 };
 
+export const initialApiClients: ApiClient[] = [
+  {
+    id: "api-client-1",
+    name: "Production website",
+    description: "Read-only content delivery for the public site.",
+    scopes: ["content:read", "media:read", "menus:read"],
+    status: "Active",
+    createdAt: "2025-09-05T10:00:00.000Z",
+    expiresAt: "2026-01-04T10:00:00.000Z",
+    lastUsedAt: "2025-10-20T14:10:00.000Z",
+    tokenPrefix: "forma_live_7c41",
+  },
+  {
+    id: "api-client-2",
+    name: "Mobile application",
+    description: "Scoped access for the mobile reading experience.",
+    scopes: ["content:read", "media:read"],
+    status: "Active",
+    createdAt: "2025-09-18T13:20:00.000Z",
+    expiresAt: "2026-01-17T13:20:00.000Z",
+    lastUsedAt: "2025-10-19T16:45:00.000Z",
+    tokenPrefix: "forma_live_b92e",
+  },
+  {
+    id: "api-client-3",
+    name: "Development preview",
+    description: "Draft preview client for local frontend work.",
+    scopes: ["content:read", "content:preview"],
+    status: "Inactive",
+    createdAt: "2025-10-02T09:15:00.000Z",
+    expiresAt: null,
+    lastUsedAt: null,
+    tokenPrefix: "forma_dev_1d57",
+  },
+];
+
+export const initialWebhooks: Webhook[] = [
+  {
+    id: "webhook-1",
+    name: "Rebuild production",
+    url: "https://api.example.com/hooks/rebuild",
+    events: ["content.published", "content.unpublished"],
+    enabled: true,
+    secretPrefix: "whsec_9f3c",
+    createdAt: "2025-09-10T08:00:00.000Z",
+    deliveries: [
+      {
+        id: "delivery-1",
+        event: "content.published",
+        statusCode: 200,
+        succeeded: true,
+        attemptedAt: "2025-10-20T14:12:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "webhook-2",
+    name: "Search index sync",
+    url: "https://search.example.com/webhooks/content",
+    events: ["content.created", "content.updated", "content.published"],
+    enabled: true,
+    secretPrefix: "whsec_4a86",
+    createdAt: "2025-09-22T11:40:00.000Z",
+    deliveries: [
+      {
+        id: "delivery-2",
+        event: "content.published",
+        statusCode: 500,
+        succeeded: false,
+        attemptedAt: "2025-10-20T13:05:00.000Z",
+        error: "Destination unavailable",
+      },
+      {
+        id: "delivery-3",
+        event: "content.updated",
+        statusCode: 200,
+        succeeded: true,
+        attemptedAt: "2025-10-20T12:40:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "webhook-3",
+    name: "Notify editorial team",
+    url: "https://hooks.example.com/editorial",
+    events: ["content.published", "media.uploaded"],
+    enabled: false,
+    secretPrefix: "whsec_c10d",
+    createdAt: "2025-10-06T15:25:00.000Z",
+    deliveries: [],
+  },
+];
+
 export const workspaceSeed: WorkspaceSeed = {
   schemas: initialSchemas,
   entries: initialEntries,
   assets: initialAssets,
+  apiClients: initialApiClients,
+  webhooks: initialWebhooks,
   config: initialConfig,
 };

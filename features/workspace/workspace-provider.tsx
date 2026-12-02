@@ -15,14 +15,22 @@ import {
   getServerSnapshot,
   getSnapshot,
   loadWorkspace,
+  setApiClients as storeSetApiClients,
   setConfig as storeSetConfig,
   setEntries as storeSetEntries,
   setRole as storeSetRole,
   onStoreError,
   setSchemas as storeSetSchemas,
+  setWebhooks as storeSetWebhooks,
   subscribe,
 } from "@/lib/workspace-store";
-import type { WorkspaceConfig } from "@/types/content";
+import { isAdminRole } from "@/lib/permissions";
+import type {
+  ApiClient,
+  Webhook,
+  WorkspaceConfig,
+  WorkspaceRole,
+} from "@/types/content";
 import type { Entry, Role, Schema } from "@/types/workspace";
 
 type WorkspaceContextValue = {
@@ -30,10 +38,17 @@ type WorkspaceContextValue = {
   setSchemas: (value: SetStateAction<Schema[]>) => Promise<void>;
   entries: Entry[];
   setEntries: (value: SetStateAction<Entry[]>) => Promise<void>;
+  apiClients: ApiClient[];
+  setApiClients: (value: SetStateAction<ApiClient[]>) => Promise<void>;
+  webhooks: Webhook[];
+  setWebhooks: (value: SetStateAction<Webhook[]>) => Promise<void>;
   config: WorkspaceConfig;
   setConfig: (value: SetStateAction<WorkspaceConfig>) => Promise<void>;
   role: Role;
   setRole: (role: Role) => Promise<void>;
+  /** The role record for the preview role id. */
+  roleDefinition: WorkspaceRole | undefined;
+  isAdmin: boolean;
   logs: string[];
   toast: string;
   notify: (message: string) => void;
@@ -45,11 +60,10 @@ type WorkspaceContextValue = {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const { schemas, entries, config, role } = useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    getServerSnapshot,
-  );
+  const { schemas, entries, apiClients, webhooks, config, role } =
+    useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const roleDefinition = config.roles.find((item) => item.id === role);
+  const isAdmin = isAdminRole(roleDefinition);
   const [logs, setLogs] = useState<string[]>([]);
   const [toast, setToast] = useState("");
   const [unread, setUnread] = useState(true);
@@ -83,10 +97,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setSchemas: storeSetSchemas,
       entries,
       setEntries: storeSetEntries,
+      apiClients,
+      setApiClients: storeSetApiClients,
+      webhooks,
+      setWebhooks: storeSetWebhooks,
       config,
       setConfig: storeSetConfig,
       role,
       setRole: storeSetRole,
+      roleDefinition,
+      isAdmin,
       logs,
       toast,
       notify,
@@ -97,8 +117,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [
       schemas,
       entries,
+      apiClients,
+      webhooks,
       config,
       role,
+      roleDefinition,
+      isAdmin,
       logs,
       toast,
       notify,

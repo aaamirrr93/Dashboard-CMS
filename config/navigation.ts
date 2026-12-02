@@ -1,4 +1,6 @@
-import type { NavGroup, NavItem, Role } from "@/types/workspace";
+import type { WorkspaceRole } from "@/types/content";
+import { isAdminRole } from "@/lib/permissions";
+import type { NavGroup, NavItem } from "@/types/workspace";
 
 export const navigation: NavGroup[] = [
   {
@@ -157,11 +159,14 @@ export function navGroupFor(pathname: string): string {
   );
 }
 
-export function canAccess(role: Role, item: NavItem): boolean {
-  return role === "Administrator" || !item.adminOnly;
+export function canAccess(
+  role: WorkspaceRole | undefined,
+  item: NavItem,
+): boolean {
+  return !item.adminOnly || isAdminRole(role);
 }
 
-export function visibleNav(role: Role): NavGroup[] {
+export function visibleNav(role: WorkspaceRole | undefined): NavGroup[] {
   return navigation
     .map((group) => ({
       ...group,

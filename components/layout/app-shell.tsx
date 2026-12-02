@@ -12,7 +12,6 @@ import {
 import { WorkspaceSearch } from "@/components/layout/workspace-search";
 import { Toaster } from "@/components/shared/toaster";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
-import type { Role } from "@/types/workspace";
 
 const notifications = [
   { label: "A Guide to Modern Design needs review", href: "/review-queue" },
@@ -28,7 +27,7 @@ const notifications = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const { role, setRole, unread, markAllRead } = useWorkspace();
+  const { role, setRole, config, unread, markAllRead } = useWorkspace();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [popup, setPopup] = useState<HeaderPopup>("");
@@ -124,15 +123,17 @@ export function AppShell({ children }: { children: ReactNode }) {
                     aria-label="Preview role"
                     value={role}
                     onChange={(event) => {
-                      setRole(event.target.value as Role);
+                      void setRole(event.target.value);
                       setPopup("");
                       router.push("/");
                     }}
                     className="mt-2 min-h-11 w-full rounded-[7px] border border-line bg-surface px-3 py-2.5 text-sm font-normal text-ink"
                   >
-                    <option>Administrator</option>
-                    <option>Editor</option>
-                    <option>Author</option>
+                    {config.roles.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
                   </select>
                   <span className="mt-2 block">
                     UI demonstration, not a security boundary.

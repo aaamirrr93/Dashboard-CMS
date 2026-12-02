@@ -23,7 +23,7 @@ export function AppSidebar({
   onCloseMobile: () => void;
 }) {
   const pathname = usePathname();
-  const { entries, role } = useWorkspace();
+  const { entries, roleDefinition } = useWorkspace();
   const reviewCount = entries.filter((e) => e.status === "In Review").length;
 
   return (
@@ -70,7 +70,7 @@ export function AppSidebar({
         aria-label="Main navigation"
         className="flex-1 overflow-y-auto px-3 pb-5"
       >
-        {visibleNav(role).map((group) => (
+        {visibleNav(roleDefinition).map((group) => (
           <div className="mb-4" key={group.name || "primary"}>
             {!collapsed && group.name && (
               <p className="mb-1.5 px-3 text-xs font-semibold tracking-[1.4px] text-subtle uppercase">
@@ -142,7 +142,7 @@ export function AppSidebar({
             <span className="flex-1 text-sm font-medium">
               Alex Morgan
               <span className="block text-xs font-normal text-subtle">
-                {role}
+                {roleDefinition?.name ?? "Member"}
               </span>
             </span>
             <Icon name="chevrons" size={15} />

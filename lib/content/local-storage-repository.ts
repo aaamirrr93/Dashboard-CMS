@@ -1,7 +1,9 @@
 import type {
+  ApiClient,
   Entry,
   RoleId,
   Schema,
+  Webhook,
   WorkspaceConfig,
   WorkspaceSnapshot,
 } from "@/types/content";
@@ -137,7 +139,7 @@ export function createLocalStorageRepository(
         } catch {
           return recover(
             previous,
-            "Recovered unreadable forma-workspace-v2 payload",
+            "Recovered unreadable previous workspace payload",
           );
         }
       }
@@ -156,7 +158,7 @@ export function createLocalStorageRepository(
     try {
       parsed = JSON.parse(raw) as unknown;
     } catch {
-      return recover(raw, "Recovered unreadable forma-workspace-v3 payload");
+      return recover(raw, "Recovered unreadable forma-workspace-v4 payload");
     }
 
     try {
@@ -164,7 +166,7 @@ export function createLocalStorageRepository(
       if (migrated) writeSnapshot(snapshot);
       return snapshot;
     } catch {
-      return recover(raw, "Recovered invalid forma-workspace-v3 payload");
+      return recover(raw, "Recovered invalid forma-workspace-v4 payload");
     }
   }
 
@@ -188,6 +190,14 @@ export function createLocalStorageRepository(
 
     async saveEntries(entries: Entry[]): Promise<Entry[]> {
       return save("entries", entries);
+    },
+
+    async saveApiClients(clients: ApiClient[]): Promise<ApiClient[]> {
+      return save("apiClients", clients);
+    },
+
+    async saveWebhooks(webhooks: Webhook[]): Promise<Webhook[]> {
+      return save("webhooks", webhooks);
     },
 
     async saveConfig(config: WorkspaceConfig): Promise<WorkspaceConfig> {

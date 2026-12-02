@@ -16,6 +16,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
+import { formatDate } from "@/lib/format";
 import type { MenuDefinition, MenuItem } from "@/types/content";
 
 /** Flattens nested menu items into the indented labels the editor renders. */
@@ -162,7 +163,7 @@ export function MenusView() {
                   {menu.items.length} items
                 </TableCell>
                 <TableCell className="px-5 text-xs text-subtle">
-                  Oct 20, 2025
+                  {formatDate(menu.updatedAt)}
                 </TableCell>
                 <TableCell className="pe-4">
                   <button

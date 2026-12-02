@@ -177,10 +177,45 @@ export type Asset = {
 
 export type RoleId = string;
 
+export const PERMISSION_MODULES = [
+  "content",
+  "content-types",
+  "components",
+  "media",
+  "pages",
+  "publishing",
+  "users",
+  "roles",
+  "menus",
+  "api-management",
+  "webhooks",
+  "settings",
+  "activity-logs",
+] as const;
+
+export type PermissionModule = (typeof PERMISSION_MODULES)[number];
+
+export const PERMISSION_ACTIONS = [
+  "read",
+  "create",
+  "update",
+  "delete",
+  "publish",
+  "approve",
+  "manage",
+] as const;
+
+export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
+
+/** Granted actions per module, e.g. `{ content: ["read", "update"] }`. */
+export type RolePermissions = Record<PermissionModule, PermissionAction[]>;
+
 export type WorkspaceRole = {
+  /** Stable role id (`super-admin`, `administrator`, `editor`, `author`, ...). */
   id: RoleId;
   name: string;
   description?: string;
+  permissions: RolePermissions;
 };
 
 export type LocaleDirection = "ltr" | "rtl";
@@ -206,6 +241,45 @@ export type MenuDefinition = {
   description?: string;
   locale: string;
   items: MenuItem[];
+  updatedAt?: string;
+};
+
+export const API_CLIENT_STATUSES = ["Active", "Inactive", "Revoked"] as const;
+
+export type ApiClientStatus = (typeof API_CLIENT_STATUSES)[number];
+
+/** A read-only API consumer. Only a token prefix is ever persisted. */
+export type ApiClient = {
+  id: string;
+  name: string;
+  description: string;
+  scopes: string[];
+  status: ApiClientStatus;
+  createdAt: string;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  tokenPrefix: string;
+};
+
+export type WebhookDelivery = {
+  id: string;
+  event: string;
+  statusCode: number | null;
+  succeeded: boolean;
+  attemptedAt: string;
+  error?: string;
+};
+
+export type Webhook = {
+  id: string;
+  name: string;
+  url: string;
+  events: string[];
+  enabled: boolean;
+  /** Prefix of the signing secret; the secret itself is never stored. */
+  secretPrefix: string;
+  createdAt: string;
+  deliveries: WebhookDelivery[];
 };
 
 export type WorkspaceUser = {
@@ -252,6 +326,8 @@ export type WorkspaceSnapshot = {
   schemas: Schema[];
   entries: Entry[];
   assets: Asset[];
+  apiClients: ApiClient[];
+  webhooks: Webhook[];
   config: WorkspaceConfig;
   role: RoleId;
   migrations: WorkspaceMigration[];

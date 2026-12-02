@@ -28,10 +28,14 @@ export function UsersView() {
   const { notify, config, setConfig } = useWorkspace();
   const users = config.users;
   const roleNames = config.roles.map((role) => role.name);
+  const roleName = (roleId: string) =>
+    config.roles.find((role) => role.id === roleId)?.name ?? roleId;
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState("");
   const [detailId, setDetailId] = useState("");
-  const [assignedRole, setAssignedRole] = useState("Editor");
+  const [assignedRole, setAssignedRole] = useState(
+    () => config.roles[0]?.id ?? "",
+  );
   const now = useNow();
 
   const visible = users.filter((user) =>
@@ -112,7 +116,9 @@ export function UsersView() {
                     </span>
                   </button>
                 </TableCell>
-                <TableCell className="px-5 text-xs">{user.roleId}</TableCell>
+                <TableCell className="px-5 text-xs">
+                  {roleName(user.roleId)}
+                </TableCell>
                 <TableCell className="px-5">
                   <StatusBadge status={user.active ? "Active" : "Inactive"} />
                 </TableCell>
@@ -166,8 +172,10 @@ export function UsersView() {
                 value={assignedRole}
                 onChange={(event) => setAssignedRole(event.target.value)}
               >
-                {roleNames.map((role) => (
-                  <option key={role}>{role}</option>
+                {config.roles.map((role) => (
+                  <option key={role.id} value={role.id}>
+                    {role.name}
+                  </option>
                 ))}
               </SelectField>
             </FormField>
@@ -262,7 +270,10 @@ export function UsersView() {
               id: createId(),
               name: values.name,
               email: values.email,
-              roleId: values.role || roleNames[0] || "Author",
+              roleId:
+                config.roles.find((role) => role.name === values.role)?.id ??
+                config.roles[0]?.id ??
+                "author",
               active: true,
               createdAt: now,
               updatedAt: now,

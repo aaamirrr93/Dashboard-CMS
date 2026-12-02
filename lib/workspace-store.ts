@@ -1,16 +1,21 @@
 import type { SetStateAction } from "react";
 import { createSeedSnapshot, getContentRepository } from "@/lib/content";
+import { withDerivedTitles } from "@/lib/content/title";
 import { workspaceSeed } from "@/lib/seed-data";
 import type {
+  ApiClient,
   Entry,
   RoleId,
   Schema,
+  Webhook,
   WorkspaceConfig,
 } from "@/types/content";
 
 export type WorkspaceState = {
   schemas: Schema[];
   entries: Entry[];
+  apiClients: ApiClient[];
+  webhooks: Webhook[];
   config: WorkspaceConfig;
   role: RoleId;
 };
@@ -20,6 +25,8 @@ function createServerState(): WorkspaceState {
   return {
     schemas: seed.schemas,
     entries: seed.entries,
+    apiClients: seed.apiClients,
+    webhooks: seed.webhooks,
     config: seed.config,
     role: seed.role,
   };
@@ -91,6 +98,8 @@ export function loadWorkspace(): Promise<void> {
         publish({
           schemas: snapshot.schemas,
           entries: snapshot.entries,
+          apiClients: snapshot.apiClients,
+          webhooks: snapshot.webhooks,
           config: snapshot.config,
           role: snapshot.role,
         });
@@ -111,6 +120,8 @@ let queue: Promise<void> = Promise.resolve();
  */
 let entriesBuffer: Entry[] | null = null;
 let schemasBuffer: Schema[] | null = null;
+let apiClientsBuffer: ApiClient[] | null = null;
+let webhooksBuffer: Webhook[] | null = null;
 let configBuffer: WorkspaceConfig | null = null;
 
 /**
@@ -136,8 +147,10 @@ function enqueueWrite(task: () => Promise<void>): Promise<void> {
  * promise observes the pre-write state.
  */
 export function setEntries(value: SetStateAction<Entry[]>): Promise<void> {
-  const next =
+  const resolved =
     typeof value === "function" ? value(entriesBuffer ?? state.entries) : value;
+  // Titles are derived here, in the one place every entry save passes through.
+  const next = withDerivedTitles(resolved, schemasBuffer ?? state.schemas);
   entriesBuffer = next;
   return enqueueWrite(async () => {
     try {
@@ -160,6 +173,43 @@ export function setSchemas(value: SetStateAction<Schema[]>): Promise<void> {
       publish({ schemas: saved });
     } catch (error) {
       schemasBuffer = null;
+      throw error;
+    }
+  });
+}
+
+export function setApiClients(
+  value: SetStateAction<ApiClient[]>,
+): Promise<void> {
+  const next =
+    typeof value === "function"
+      ? value(apiClientsBuffer ?? state.apiClients)
+      : value;
+  apiClientsBuffer = next;
+  return enqueueWrite(async () => {
+    try {
+      const saved =
+        await getContentRepository(workspaceSeed).saveApiClients(next);
+      publish({ apiClients: saved });
+    } catch (error) {
+      apiClientsBuffer = null;
+      throw error;
+    }
+  });
+}
+
+export function setWebhooks(value: SetStateAction<Webhook[]>): Promise<void> {
+  const next =
+    typeof value === "function"
+      ? value(webhooksBuffer ?? state.webhooks)
+      : value;
+  webhooksBuffer = next;
+  return enqueueWrite(async () => {
+    try {
+      const saved = await getContentRepository(workspaceSeed).saveWebhooks(next);
+      publish({ webhooks: saved });
+    } catch (error) {
+      webhooksBuffer = null;
       throw error;
     }
   });

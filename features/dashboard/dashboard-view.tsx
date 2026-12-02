@@ -11,6 +11,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
 import { formatRelativeTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
+import type { Entry } from "@/types/content";
 import { cn } from "@/lib/utils";
 
 const quickActions = [
@@ -46,7 +47,7 @@ const quickActions = [
 
 export function DashboardView() {
   const router = useRouter();
-  const { entries, schemas, role, config } = useWorkspace();
+  const { entries, schemas, isAdmin, config } = useWorkspace();
   const [period, setPeriod] = useState("Last 7 days");
   const [tab, setTab] = useState("All content");
   const now = useNow();
@@ -54,6 +55,30 @@ export function DashboardView() {
     config.users.find((user) => user.id === userId)?.name ?? "Unknown user";
   const schemaName = (schemaId: string) =>
     schemas.find((schema) => schema.id === schemaId)?.name ?? schemaId;
+  const scheduleForEntry = (entry: Entry) => {
+    const schema = schemas.find((item) => item.id === entry.type);
+    const dateField = schema?.fields.find(
+      (field) => field.type === "DateTime" || field.type === "Date",
+    );
+    const value = dateField ? entry.data[dateField.key] : undefined;
+    const iso =
+      typeof value === "string" && value ? value : entry.updatedAt;
+    const date = new Date(iso);
+    return {
+      month: date
+        .toLocaleDateString("en-US", { month: "short", timeZone: "UTC" })
+        .toUpperCase(),
+      day: date.toLocaleDateString("en-US", {
+        day: "numeric",
+        timeZone: "UTC",
+      }),
+      time: date.toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+        timeZone: "UTC",
+      }),
+    };
+  };
 
   const published = entries.filter((entry) => entry.status === "Published");
   const draft = entries.filter((entry) => entry.status === "Draft");
@@ -115,7 +140,16 @@ export function DashboardView() {
       >
         <div className="flex min-h-11 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-sm text-subtle">
           <Icon name="calendar" size={16} />
-          <span>Tuesday, October 21, 2025</span>
+          <span>
+            {now
+              ? new Date(now).toLocaleDateString("en-US", {
+                  weekday: "long",
+                  month: "long",
+                  day: "numeric",
+                  year: "numeric",
+                })
+              : "Today"}
+          </span>
         </div>
         <Link
           href="/content"
@@ -176,7 +210,7 @@ export function DashboardView() {
         <h2 className="mb-3 text-sm font-semibold">Quick actions</h2>
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           {quickActions
-            .filter((action) => role === "Administrator" || !action.adminOnly)
+            .filter((action) => isAdmin || !action.adminOnly)
             .map((action) => (
               <button
                 key={action.title}
@@ -303,30 +337,35 @@ export function DashboardView() {
             </span>
           </div>
           <div className="flex-1 px-5 py-5">
-            {scheduled.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                onClick={() => router.push("/scheduled-publications")}
-                className="flex w-full gap-3 text-start"
-              >
-                <span className="flex size-12 shrink-0 flex-col items-center justify-center rounded-lg border border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-300">
-                  <span className="text-xs font-semibold">OCT</span>
-                  <span className="text-lg leading-5 font-semibold">23</span>
-                </span>
-                <span className="min-w-0">
-                  <span className="line-clamp-2 text-sm font-medium">
-                    {entry.title}
+            {scheduled.map((entry) => {
+              const when = scheduleForEntry(entry);
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => router.push("/scheduled-publications")}
+                  className="flex w-full gap-3 text-start"
+                >
+                  <span className="flex size-12 shrink-0 flex-col items-center justify-center rounded-lg border border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-300">
+                    <span className="text-xs font-semibold">{when.month}</span>
+                    <span className="text-lg leading-5 font-semibold">
+                      {when.day}
+                    </span>
                   </span>
-                  <span className="mt-1 block text-xs text-subtle">
-                    {schemaName(entry.type)} · 09:00 AM UTC
+                  <span className="min-w-0">
+                    <span className="line-clamp-2 text-sm font-medium">
+                      {entry.title}
+                    </span>
+                    <span className="mt-1 block text-xs text-subtle">
+                      {schemaName(entry.type)} · {when.time} UTC
+                    </span>
+                    <span className="mt-2 inline-block text-xs text-brand">
+                      Scheduled to publish
+                    </span>
                   </span>
-                  <span className="mt-2 inline-block text-xs text-brand">
-                    Scheduled to publish
-                  </span>
-                </span>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
           <button
             type="button"

@@ -244,11 +244,16 @@ export function LocalesView() {
             }
           }}
         >
-          {detail?.code === "fa-IR" && (
-            <div dir="rtl" className="rounded-lg bg-canvas p-4 text-sm">
-              <p className="font-semibold">راهنمای طراحی مدرن</p>
+          {detail && (
+            <div
+              dir={detail.direction}
+              className="rounded-lg bg-canvas p-4 text-sm"
+            >
+              <p className="font-semibold">
+                {detail.label} content preview
+              </p>
               <p className="mt-2 text-subtle">
-                نمونه محتوای فارسی با جهت راست به چپ
+                Text shown in {detail.direction.toUpperCase()} direction.
               </p>
             </div>
           )}

@@ -35,6 +35,8 @@ import {
   isEmptyContentValue,
   isInternalKey,
 } from "@/lib/content/values";
+import { deriveEntryTitle } from "@/lib/content/title";
+import { hasPermission } from "@/lib/permissions";
 import { formatDate, formatRelativeTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import type {
@@ -75,7 +77,7 @@ const statusConfirm: Record<string, { status: EntryStatus; label: string }> = {
 };
 
 export function ContentManagerView() {
-  const { schemas, entries, setEntries, config, notify, role } =
+  const { schemas, entries, setEntries, config, notify, role, roleDefinition } =
     useWorkspace();
   const [type, setType] = useState("");
   const [search, setSearch] = useState("");
@@ -101,6 +103,21 @@ export function ContentManagerView() {
     schemas.find((item) => item.id === editor?.type) || schema;
   const userName = (userId: string) =>
     config.users.find((user) => user.id === userId)?.name ?? "Unknown user";
+  const localeLabel = (code: string) =>
+    config.locales.find((item) => item.code === code)?.label ?? code;
+  const directionFor = (code: string) =>
+    config.locales.find((item) => item.code === code)?.direction ?? "ltr";
+  const enabledLocales = config.locales.filter((item) => item.enabled);
+  const editorLocales = enabledLocales.some(
+    (item) => item.code === editorLocale,
+  )
+    ? enabledLocales
+    : [
+        ...enabledLocales,
+        ...config.locales.filter((item) => item.code === editorLocale),
+      ];
+  const editorDirection = directionFor(editorLocale);
+  const canPublish = hasPermission(roleDefinition, "content", "publish");
 
   // The resolver must follow the entry being edited, not the schema that was
   // active when the form was created; `open()` points it at the entry's type.
@@ -148,7 +165,8 @@ export function ContentManagerView() {
           config.users.find((user) => user.roleId === role)?.id ??
           config.users[0]?.id ??
           "",
-        locale: "en",
+        locale:
+          config.settings.defaultLocale || enabledLocales[0]?.code || "en",
         createdAt: now,
         updatedAt: now,
         data: {},
@@ -179,13 +197,11 @@ export function ContentManagerView() {
     const id =
       editorLocale === editor.locale ? editor.id : (translation?.id ?? createId());
     const data: ContentValues = { ...editor.data, ...nextValues };
-    const titleKey =
-      editorSchema.titleField ?? editorSchema.fields[0]?.key ?? "";
     const next: Entry = {
       ...editor,
       id,
       data,
-      title: formatContentValue(data[titleKey]) || editor.title,
+      title: deriveEntryTitle(editorSchema, data, editor.title),
       status: nextStatus,
       locale: editorLocale,
       updatedAt: new Date().toISOString(),
@@ -208,14 +224,17 @@ export function ContentManagerView() {
 
   function changeLocale(next: string) {
     setEditorLocale(next);
-    if (next === "fa-IR") {
-      const translation = entries.find(
-        (entry) => entry.type === editor?.type && entry.locale === "fa-IR",
-      );
-      form.reset(defaultsFor(editorSchema, translation?.data ?? {}));
-    } else {
-      form.reset(defaultsFor(editorSchema, editor?.data ?? {}));
-    }
+    const translation = entries.find(
+      (entry) =>
+        entry.type === editor?.type &&
+        entry.locale === next &&
+        entry.id !== editor?.id,
+    );
+    const data =
+      next === editor?.locale
+        ? (editor?.data ?? {})
+        : (translation?.data ?? {});
+    form.reset(defaultsFor(editorSchema, data));
   }
 
   const activeSnapshots = snapshots[editor?.id ?? 0] || [editor?.data ?? {}];
@@ -272,13 +291,13 @@ export function ContentManagerView() {
               onClick={async () => {
                 if (await form.trigger()) {
                   setDialog(
-                    role === "Author" ? "Submit for review" : "Publish content",
+                    canPublish ? "Publish content" : "Submit for review",
                   );
                 }
               }}
             >
               <Icon name="check" size={16} />
-              {role === "Author" ? "Submit for review" : "Publish"}
+              {canPublish ? "Publish" : "Submit for review"}
             </Button>
           </>
         ) : (
@@ -401,8 +420,16 @@ export function ContentManagerView() {
                 }}
                 className="min-h-11 w-auto rounded-[7px] border border-line bg-surface px-3 py-2.5 text-sm font-normal text-ink"
               >
-                {["All locales", "en", "fa-IR"].map((option) => (
-                  <option key={option}>{option}</option>
+                {[
+                  { code: "All locales", label: "All locales" },
+                  ...enabledLocales.map((item) => ({
+                    code: item.code,
+                    label: item.label,
+                  })),
+                ].map((option) => (
+                  <option key={option.code} value={option.code}>
+                    {option.label}
+                  </option>
                 ))}
               </select>
             </div>
@@ -500,7 +527,7 @@ export function ContentManagerView() {
                       <StatusBadge status={entry.status} />
                     </TableCell>
                     <TableCell className="px-4 text-xs">
-                      {entry.locale === "en" ? "English" : "Persian"}
+                      {localeLabel(entry.locale)}
                     </TableCell>
                     <TableCell className="px-4">
                       <span className="flex items-center gap-2">
@@ -646,7 +673,7 @@ export function ContentManagerView() {
                   {editorSchema.fields.length} fields
                 </span>
               </div>
-              <div dir={editorLocale === "fa-IR" ? "rtl" : "ltr"}>
+              <div dir={editorDirection}>
                 <FormProvider {...form}>
                   <DynamicForm
                     fields={editorSchema.fields}
@@ -668,8 +695,11 @@ export function ContentManagerView() {
                     value={editorLocale}
                     onChange={(event) => changeLocale(event.target.value)}
                   >
-                    <option value="en">English (en)</option>
-                    <option value="fa-IR">فارسی (fa-IR)</option>
+                    {editorLocales.map((item) => (
+                      <option key={item.code} value={item.code}>
+                        {item.label} ({item.code})
+                      </option>
+                    ))}
                   </SelectField>
                 </FormField>
                 <div className="space-y-3 border-t border-line pt-4 text-xs">
@@ -691,22 +721,30 @@ export function ContentManagerView() {
               <div className="rounded-[10px] border border-line bg-surface p-5">
                 <h3 className="text-sm font-semibold">Translations</h3>
                 <div className="mt-4 space-y-3">
-                  {[
-                    ["English", "en"],
-                    ["Persian", "fa-IR"],
-                  ].map(([label, code]) => (
-                    <button
-                      key={code}
-                      type="button"
-                      className="flex min-h-9 w-full items-center justify-between text-sm"
-                      onClick={() => changeLocale(code)}
-                    >
-                      <span>{label}</span>
-                      <StatusBadge
-                        status={code === "en" ? editor.status : "Draft"}
-                      />
-                    </button>
-                  ))}
+                  {editorLocales.map((item) => {
+                    const translation = entries.find(
+                      (entry) =>
+                        entry.type === editor.type &&
+                        entry.locale === item.code,
+                    );
+                    return (
+                      <button
+                        key={item.code}
+                        type="button"
+                        className="flex min-h-9 w-full items-center justify-between text-sm"
+                        onClick={() => changeLocale(item.code)}
+                      >
+                        <span>{item.label}</span>
+                        <StatusBadge
+                          status={
+                            item.code === editorLocale
+                              ? editor.status
+                              : (translation?.status ?? "Draft")
+                          }
+                        />
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -748,10 +786,7 @@ export function ContentManagerView() {
 
       {dialog === "Content preview" && (
         <Modal title="Content preview" open wide onOpenChange={() => setDialog("")}>
-          <div
-            className="space-y-6"
-            dir={editorLocale === "fa-IR" ? "rtl" : "ltr"}
-          >
+          <div className="space-y-6" dir={editorDirection}>
             <div className="rounded-lg bg-brand-soft p-3 text-sm text-brand">
               Structured content preview. Your website controls the final
               rendering.

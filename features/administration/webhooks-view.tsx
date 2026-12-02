@@ -18,6 +18,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
+import { createId } from "@/lib/content/values";
+import { formatDateTime } from "@/lib/format";
+import type { Webhook, WebhookDelivery } from "@/types/content";
 
 const events = [
   "content.created",
@@ -28,20 +31,53 @@ const events = [
 ];
 
 export function WebhooksView() {
-  const { notify } = useWorkspace();
-  const [webhooks, setWebhooks] = useState([
-    "Rebuild production",
-    "Search index sync",
-    "Notify editorial team",
-  ]);
+  const { webhooks, setWebhooks, notify } = useWorkspace();
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState("");
-  const [detail, setDetail] = useState("");
-  const [delivery, setDelivery] = useState("");
+  const [detailId, setDetailId] = useState("");
+  const [deliveryId, setDeliveryId] = useState("");
+  const [selectedEvents, setSelectedEvents] = useState<string[]>([
+    "content.published",
+  ]);
 
-  const visible = webhooks.filter((name) =>
-    name.toLowerCase().includes(search.toLowerCase()),
+  const detail = webhooks.find((webhook) => webhook.id === detailId);
+  const delivery = detail?.deliveries.find(
+    (item) => item.id === deliveryId,
   );
+  const visible = webhooks.filter((webhook) =>
+    webhook.name.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  const latestDelivery = (webhook: Webhook) => webhook.deliveries[0];
+
+  function recordDelivery(
+    webhookId: string,
+    event: string,
+    succeeded: boolean,
+  ): WebhookDelivery {
+    const next: WebhookDelivery = {
+      id: createId(),
+      event,
+      statusCode: succeeded ? 200 : 500,
+      succeeded,
+      attemptedAt: new Date().toISOString(),
+      ...(succeeded ? {} : { error: "Destination unavailable" }),
+    };
+    void setWebhooks((current) =>
+      current.map((webhook) =>
+        webhook.id === webhookId
+          ? { ...webhook, deliveries: [next, ...webhook.deliveries] }
+          : webhook,
+      ),
+    );
+    return next;
+  }
+
+  function evaluate(webhook: Webhook) {
+    const latest = latestDelivery(webhook);
+    if (!webhook.enabled) return "Inactive";
+    return latest && !latest.succeeded ? "Failed" : "Active";
+  }
 
   return (
     <>
@@ -53,7 +89,10 @@ export function WebhooksView() {
         <Button
           variant="brand"
           size="app"
-          onClick={() => setDialog("Create webhook")}
+          onClick={() => {
+            setSelectedEvents(["content.published"]);
+            setDialog("Create webhook");
+          }}
         >
           <Icon name="plus" size={16} />
           Create webhook
@@ -95,52 +134,64 @@ export function WebhooksView() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {visible.map((name, index) => (
-              <TableRow key={name} className="border-line hover:bg-elevated">
-                <TableCell className="px-5 py-5">
-                  <button
-                    type="button"
-                    className="flex items-center gap-3 text-start"
-                    onClick={() => {
-                      setDetail(name);
-                      setDialog("Delivery history");
-                    }}
-                  >
-                    <span className="rounded-lg bg-brand-soft p-2 text-brand">
-                      <Icon name="webhook" size={19} />
-                    </span>
-                    <span className="font-medium">
-                      {name}
-                      <span className="mt-1 block text-xs font-normal text-subtle">
-                        https://api.example.com/hooks/{index + 1}
+            {visible.map((webhook) => {
+              const latest = latestDelivery(webhook);
+              return (
+                <TableRow key={webhook.id} className="border-line hover:bg-elevated">
+                  <TableCell className="px-5 py-5">
+                    <button
+                      type="button"
+                      className="flex items-center gap-3 text-start"
+                      onClick={() => {
+                        setDetailId(webhook.id);
+                        setDeliveryId("");
+                        setDialog("Delivery history");
+                      }}
+                    >
+                      <span className="rounded-lg bg-brand-soft p-2 text-brand">
+                        <Icon name="webhook" size={19} />
                       </span>
-                    </span>
-                  </button>
-                </TableCell>
-                <TableCell className="px-5">
-                  <code className="text-xs">content.published</code>
-                </TableCell>
-                <TableCell className="px-5 text-xs">
-                  {index === 1 ? "500 · Failed" : "200 · OK"}
-                </TableCell>
-                <TableCell className="px-5">
-                  <StatusBadge status={index === 1 ? "Failed" : "Active"} />
-                </TableCell>
-                <TableCell className="pe-4">
-                  <button
-                    type="button"
-                    className="inline-flex size-11 shrink-0 items-center justify-center rounded-[7px] text-subtle hover:bg-elevated hover:text-ink"
-                    aria-label={`Manage ${name}`}
-                    onClick={() => {
-                      setDetail(name);
-                      setDialog("Delivery history");
-                    }}
-                  >
-                    <Icon name="more" size={18} />
-                  </button>
-                </TableCell>
-              </TableRow>
-            ))}
+                      <span className="font-medium">
+                        {webhook.name}
+                        <span className="mt-1 block text-xs font-normal text-subtle">
+                          {webhook.url}
+                        </span>
+                      </span>
+                    </button>
+                  </TableCell>
+                  <TableCell className="px-5">
+                    <code className="text-xs">{webhook.events[0] ?? "—"}</code>
+                    {webhook.events.length > 1 && (
+                      <span className="ms-1 text-xs text-subtle">
+                        +{webhook.events.length - 1}
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell className="px-5 text-xs">
+                    {latest
+                      ? `${latest.statusCode ?? "—"} · ${latest.succeeded ? "OK" : "Failed"}`
+                      : "No deliveries"}
+                  </TableCell>
+                  <TableCell className="px-5">
+                    <StatusBadge status={evaluate(webhook)} />
+                  </TableCell>
+                  <TableCell className="pe-4">
+                    <button
+                      type="button"
+                      className="inline-flex size-11 shrink-0 items-center justify-center rounded-[7px] text-subtle hover:bg-elevated hover:text-ink"
+                      aria-label={`Manage ${webhook.name}`}
+                      onClick={() => {
+                        setDetailId(webhook.id);
+                        setDeliveryId("");
+                        setDialog("Delivery history");
+                      }}
+                    >
+                      <Icon name="more" size={18} />
+                    </button>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
 
@@ -149,39 +200,55 @@ export function WebhooksView() {
         </div>
       </Panel>
 
-      {dialog === "Delivery history" && (
+      {dialog === "Delivery history" && detail && (
         <Modal title="Delivery history" open onOpenChange={() => setDialog("")}>
           <div className="space-y-5">
-            <h3 className="font-semibold">{detail}</h3>
-            {[
-              "200 · OK",
-              "500 · Destination unavailable",
-              "200 · OK",
-            ].map((entry, index) => (
+            <h3 className="font-semibold">{detail.name}</h3>
+            <p className="text-sm text-subtle">
+              Signing secret:{" "}
+              <code className="text-xs text-ink">{detail.secretPrefix}…</code>
+            </p>
+            <p className="text-sm text-subtle">
+              Created {formatDateTime(detail.createdAt)}
+            </p>
+            {detail.deliveries.map((item, index) => (
               <button
-                key={index}
+                key={item.id}
                 type="button"
                 onClick={() => {
-                  setDelivery(entry);
+                  setDeliveryId(item.id);
                   setDialog("Delivery details");
                 }}
                 className="flex min-h-16 w-full items-center justify-between rounded-lg border border-line p-3 text-start"
               >
                 <span>
-                  <code className="text-xs">content.published</code>
+                  <code className="text-xs">{item.event}</code>
                   <span className="mt-1 block text-xs text-subtle">
-                    October 21, 2025 · Attempt 1
+                    {formatDateTime(item.attemptedAt)} · Attempt{" "}
+                    {detail.deliveries.length - index}
                   </span>
                 </span>
                 <StatusBadge
-                  status={index === 1 ? "Failed" : "Succeeded"}
+                  status={item.succeeded ? "Succeeded" : "Failed"}
                 />
               </button>
             ))}
+            {detail.deliveries.length === 0 && (
+              <p className="text-sm text-subtle">No deliveries yet.</p>
+            )}
             <Button
               variant="app"
               size="app"
-              onClick={() => setDialog("Test webhook")}
+              onClick={() => {
+                recordDelivery(
+                  detail.id,
+                  detail.events[0] ?? "content.published",
+                  true,
+                );
+                notify(
+                  `Test simulated at ${new Date().toLocaleTimeString()}. No external request sent.`,
+                );
+              }}
             >
               <Icon name="arrow" size={16} />
               Test webhook
@@ -190,37 +257,46 @@ export function WebhooksView() {
         </Modal>
       )}
 
-      {dialog === "Delivery details" && (
+      {dialog === "Delivery details" && detail && delivery && (
         <Modal title="Delivery details" open onOpenChange={() => setDialog("")}>
           <div className="space-y-4">
             <StatusBadge
-              status={delivery.includes("500") ? "Failed" : "Succeeded"}
+              status={delivery.succeeded ? "Succeeded" : "Failed"}
             />
-            <p className="text-sm leading-6">{delivery}</p>
+            <p className="text-sm leading-6">
+              {delivery.statusCode ?? "—"} ·{" "}
+              {delivery.succeeded
+                ? "Completed"
+                : (delivery.error ?? "Destination unavailable")}
+            </p>
+            <p className="text-xs text-subtle">
+              {formatDateTime(delivery.attemptedAt)}
+            </p>
             <pre className="overflow-auto rounded-lg bg-canvas p-4 text-xs leading-6">
               {JSON.stringify(
                 {
-                  event: "content.updated",
+                  event: delivery.event,
                   actor: "Alex Morgan",
                   resource: "Content entry",
-                  result: delivery.includes("500")
-                    ? "Destination unavailable"
-                    : "Completed",
+                  result: delivery.succeeded
+                    ? "Completed"
+                    : (delivery.error ?? "Destination unavailable"),
                   credentials: "[redacted]",
                 },
                 null,
                 2,
               )}
             </pre>
-            {delivery.includes("500") && (
+            {!delivery.succeeded && (
               <Button
                 variant="app"
                 size="app"
                 onClick={() => {
+                  recordDelivery(detail.id, delivery.event, true);
                   notify(
                     `Simulated retry at ${new Date().toLocaleTimeString()}. No network request sent.`,
                   );
-                  setDialog("");
+                  setDialog("Delivery history");
                 }}
               >
                 Retry delivery (demo)
@@ -230,27 +306,12 @@ export function WebhooksView() {
         </Modal>
       )}
 
-      {dialog === "Test webhook" && (
-        <ConfirmDialog
-          title="Test webhook"
-          open
-          onOpenChange={() => setDialog("")}
-          description="Simulate a content.published delivery. No external request will be made."
-          confirmLabel="Confirm"
-          onSubmit={() =>
-            notify(
-              `Test simulated at ${new Date().toLocaleTimeString()}. No external request sent.`,
-            )
-          }
-        />
-      )}
-
       {dialog === "Create webhook" && (
         <ConfirmDialog
           title="Create webhook"
           open
           onOpenChange={() => setDialog("")}
-          description="Signing secrets must be configured server-side; none are collected in this preview."
+          description="Signing secrets must be configured server-side; only a prefix is stored in this preview."
           confirmLabel="Save changes"
           fields={[
             {
@@ -266,16 +327,21 @@ export function WebhooksView() {
               required: true,
               placeholder: "https://api.example.com/webhooks",
             },
-            {
-              name: "description",
-              label: "Description",
-              type: "textarea",
-              placeholder: "Add a short description...",
-            },
           ]}
           onSubmit={(values) => {
-            setWebhooks((current) => [...current, values.name]);
-            notify(`${values.name} created for this session`);
+            const next: Webhook = {
+              id: createId(),
+              name: values.name,
+              url: values.url,
+              events: selectedEvents,
+              enabled: true,
+              secretPrefix: `whsec_${createId().replace(/-/g, "").slice(0, 4)}`,
+              createdAt: new Date().toISOString(),
+              deliveries: [],
+            };
+            void setWebhooks((current) => [...current, next]);
+            setDetailId(next.id);
+            notify(`${values.name} created`);
           }}
         >
           <div className="space-y-3">
@@ -284,7 +350,14 @@ export function WebhooksView() {
               <CheckboxField
                 key={event}
                 label={event}
-                checked={event === "content.published"}
+                checked={selectedEvents.includes(event)}
+                onChange={(checked) =>
+                  setSelectedEvents((current) =>
+                    checked
+                      ? Array.from(new Set([...current, event]))
+                      : current.filter((item) => item !== event),
+                  )
+                }
               />
             ))}
           </div>

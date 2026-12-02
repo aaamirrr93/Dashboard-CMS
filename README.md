@@ -91,21 +91,34 @@ implementation today is `createLocalStorageRepository`, and it is the only
 module that touches `localStorage`; swapping in an HTTP client is a single-module
 change and the views do not move.
 
-Workspace content persists under `forma-workspace-v3` as one versioned snapshot
-(schemas, entries, assets, config, preview role and migration records). Fields
-carry stable machine keys (`entry.data` is keyed by them, never by a label),
-schemas and entries carry stable ids, and all timestamps are ISO strings.
+Workspace content persists under `forma-workspace-v4` as one versioned snapshot
+(schemas, entries, assets, API clients, webhooks, config, preview role and
+migration records). Fields carry stable machine keys (`entry.data` is keyed by
+them, never by a label), schemas and entries carry stable ids, and all
+timestamps are ISO strings. `Entry.title` is derived from `Schema.titleField` on
+every save (one helper, used by the store and the migrations), so it cannot
+drift from the entry data.
 
-The `forma-workspace-v2` snapshot and the older prototype keys (`forma-schemas`,
-`forma-entries`, `forma-role`) are read once and migrated: display-name data
-keys become field keys, display-name schema references become schema ids,
-numeric entry ids become stable string ids, author names resolve to user ids,
-and display sizes/dates become bytes and ISO timestamps. Strings, lists,
+Roles use stable ids (`super-admin`, `administrator`, `editor`, `author`) and
+store granted actions per module (`Record<module, action[]>`). Navigation,
+screen gates and publish actions read those permissions, never role names.
+Locales drive the content manager's filters, editor direction and translation
+list, so a locale added in the Locales screen appears there immediately. API
+clients persist their scopes, status and token prefix; webhooks persist their
+events, enabled state, secret prefix and delivery history.
+
+The `forma-workspace-v3` and `forma-workspace-v2` snapshots and the older
+prototype keys (`forma-schemas`, `forma-entries`, `forma-role`) are read once
+and migrated: display-name data keys become field keys, display-name schema
+references become schema ids, numeric entry ids become stable string ids,
+author names resolve to user ids, display sizes/dates become bytes and ISO
+timestamps, and legacy role names map to stable role ids with permissions
+(user `roleId` references are remapped with them). Strings, lists,
 numbers, booleans, media names and relations are coerced into their typed
 values, anything unresolvable is preserved under internal `__legacy*` keys,
 block instances receive stable ids, and a migration record is appended. Previous
 keys are never rewritten. An unreadable payload is copied to
-`forma-workspace-v3-corrupt`, and the workspace is rebuilt from the legacy keys,
+`forma-workspace-v4-corrupt`, and the workspace is rebuilt from the legacy keys,
 or from the seed when none are usable.
 
 The store loads once on mount, keeps a module-level optimistic buffer so two
@@ -127,8 +140,8 @@ screens.
 
 - No backend, database, authentication, scheduler, email or external API is
   connected. Every save action is stored locally and reported through a toast.
-- API client tokens are demonstrative strings, and webhook deliveries are
-  simulated; no network requests are made.
+- API client tokens are demonstrative strings (only a token prefix is stored),
+  and webhook deliveries are simulated; no network requests are made.
 - Media uploads live only in the current browser session (object URLs).
-- Dashboard and record timestamps reproduce the reference prototype's fixed
-  sample dates rather than live data.
+- Relative timestamps render an absolute date during prerender and the first
+  client render, then refresh about once a minute in the browser.

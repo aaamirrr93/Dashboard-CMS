@@ -15,10 +15,10 @@ export function WorkspaceSearch({
   onOpenChange: (open: boolean) => void;
 }) {
   const router = useRouter();
-  const { role } = useWorkspace();
+  const { roleDefinition } = useWorkspace();
   const [query, setQuery] = useState("");
   const results = navItems
-    .filter((item) => canAccess(role, item))
+    .filter((item) => canAccess(roleDefinition, item))
     .filter((item) => item.label.toLowerCase().includes(query.toLowerCase()));
 
   function go(href: string) {

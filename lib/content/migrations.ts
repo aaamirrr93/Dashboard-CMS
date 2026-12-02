@@ -1,6 +1,7 @@
 import {
   ENTRY_STATUSES,
   SCHEMA_KINDS,
+  type ApiClient,
   type Asset,
   type AssetRef,
   type BlockInstance,
@@ -9,14 +10,27 @@ import {
   type EntryRef,
   type EntryStatus,
   type FieldDef,
+  type MenuDefinition,
   type RoleId,
   type Schema,
   type SchemaKind,
+  type Webhook,
   type WorkspaceConfig,
   type WorkspaceMigration,
+  type WorkspaceRole,
   type WorkspaceSnapshot,
   type WorkspaceUser,
 } from "@/types/content";
+import {
+  ROLE_PRESETS,
+  isAdminRole,
+  isPresetRoleId,
+  normalizePermissions,
+  permissionsFor,
+  roleIdFromName,
+  type PresetRoleId,
+} from "@/lib/permissions";
+import { deriveEntryTitle } from "./title";
 import {
   coerceLegacyValue,
   fieldKeyFromLabel,
@@ -30,11 +44,14 @@ import {
   uniqueFieldKey,
 } from "./values";
 
-export const WORKSPACE_VERSION = 3;
-export const WORKSPACE_STORAGE_KEY = "forma-workspace-v3";
-/** Previous snapshot key, read once and migrated into the current shape. */
-export const PREVIOUS_STORAGE_KEYS = ["forma-workspace-v2"] as const;
-export const CORRUPT_BACKUP_KEY = "forma-workspace-v3-corrupt";
+export const WORKSPACE_VERSION = 4;
+export const WORKSPACE_STORAGE_KEY = "forma-workspace-v4";
+/** Previous snapshot keys, read once and migrated into the current shape. */
+export const PREVIOUS_STORAGE_KEYS = [
+  "forma-workspace-v3",
+  "forma-workspace-v2",
+] as const;
+export const CORRUPT_BACKUP_KEY = "forma-workspace-v4-corrupt";
 
 export const LEGACY_STORAGE_KEYS = {
   schemas: "forma-schemas",
@@ -46,6 +63,8 @@ export type WorkspaceSeed = {
   schemas: Schema[];
   entries: Entry[];
   assets: Asset[];
+  apiClients: ApiClient[];
+  webhooks: Webhook[];
   config: WorkspaceConfig;
 };
 
@@ -237,34 +256,96 @@ function resolveSchemaRef(
   return lookup.byName.get(value) ?? lookup.byApi.get(value);
 }
 
+function presetIdFor(value: string): PresetRoleId | undefined {
+  if (isPresetRoleId(value)) return value;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "super administrator" || normalized === "super admin") {
+    return "super-admin";
+  }
+  if (normalized === "administrator" || normalized === "admin") {
+    return "administrator";
+  }
+  if (normalized === "editor") return "editor";
+  if (normalized === "author") return "author";
+  return undefined;
+}
+
+type RoleMigration = {
+  roles: WorkspaceRole[];
+  /** Legacy role id/name to the stable id now used by `WorkspaceUser.roleId`. */
+  idMap: Map<string, string>;
+};
+
+/**
+ * Moves roles to stable ids and module/action permissions. Built-in names map
+ * to their preset ids; custom roles keep their own slug id and stored
+ * permissions. Every user reference is remapped through `idMap`.
+ */
+function migrateRoles(rawRoles: unknown[]): RoleMigration {
+  const roles: WorkspaceRole[] = [];
+  const idMap = new Map<string, string>();
+  const taken = new Set<string>();
+
+  rawRoles.filter(isRecord).forEach((raw, index) => {
+    const oldId = text(raw.id) || text(raw.name) || `role-${index + 1}`;
+    if (idMap.has(oldId)) return;
+
+    const presetId = presetIdFor(oldId) ?? presetIdFor(text(raw.name));
+    const preset = presetId ? ROLE_PRESETS[presetId] : undefined;
+    const name = text(raw.name) || preset?.name || `Role ${index + 1}`;
+    let id = presetId ?? roleIdFromName(name, taken);
+    if (taken.has(id)) id = roleIdFromName(name, taken);
+    taken.add(id);
+    idMap.set(oldId, id);
+
+    const stored = normalizePermissions(raw.permissions);
+    roles.push({
+      id,
+      name,
+      description: text(raw.description) || preset?.description,
+      permissions:
+        stored ??
+        preset?.permissions ??
+        permissionsFor({
+          content: ["read", "create", "update"],
+          media: ["read"],
+          "activity-logs": ["read"],
+        }),
+    });
+  });
+
+  return { roles, idMap };
+}
+
 function migrateConfig(rawConfig: unknown, seed: WorkspaceConfig): WorkspaceConfig {
   if (!isRecord(rawConfig) || !Array.isArray(rawConfig.roles)) {
     return cloneData(seed);
   }
-  const roles = rawConfig.roles
-    .filter(isRecord)
-    .map((role, index) => ({
-      id: text(role.id) || text(role.name) || `role-${index + 1}`,
-      name: text(role.name) || text(role.id) || `Role ${index + 1}`,
-      description: text(role.description) || undefined,
-    }));
+  const { roles, idMap } = migrateRoles(rawConfig.roles);
   if (!roles.length) return cloneData(seed);
 
   const locales = Array.isArray(rawConfig.locales)
     ? (rawConfig.locales as WorkspaceConfig["locales"])
     : cloneData(seed.locales);
   const menus = Array.isArray(rawConfig.menus)
-    ? (rawConfig.menus as WorkspaceConfig["menus"])
+    ? (rawConfig.menus as MenuDefinition[]).map((menu) => ({
+        ...menu,
+        updatedAt: menu.updatedAt ?? seedTimestamp,
+      }))
     : cloneData(seed.menus);
 
   const users: WorkspaceUser[] = Array.isArray(rawConfig.users)
     ? rawConfig.users.filter(isRecord).map((user, index) => {
         const createdAt = isoOr(user.createdAt, seedTimestamp);
+        const rawRoleId = text(user.roleId) || text(user.role);
+        const mappedRoleId = idMap.get(rawRoleId) ?? rawRoleId;
         return {
           id: text(user.id) || `user-${index + 1}`,
           name: text(user.name) || `User ${index + 1}`,
           email: text(user.email),
-          roleId: text(user.roleId) || text(user.role) || roles[0].id,
+          roleId: roles.some((role) => role.id === mappedRoleId)
+            ? mappedRoleId
+            : defaultRoleId(roles),
           active: user.active !== false,
           createdAt,
           updatedAt: isoOr(user.updatedAt, createdAt),
@@ -561,16 +642,20 @@ function resolveAuthor(name: string, users: WorkspaceUser[]): string {
   );
   if (match) return match.id;
   return (
-    users.find((user) => user.roleId === "Administrator")?.id ??
+    users.find((user) => user.roleId === "administrator")?.id ??
     users[0]?.id ??
     ""
   );
 }
 
-/** Preferred first-render role: Administrator when the config defines it. */
+/** Preferred first-render role: a role that can manage roles, else the first. */
 export function defaultRoleId(roles: WorkspaceConfig["roles"]): RoleId {
-  const administrator = roles.find((role) => role.id === "Administrator");
-  return administrator?.id ?? roles[0]?.id ?? "Administrator";
+  return (
+    roles.find((role) => role.id === "administrator")?.id ??
+    roles.find((role) => isAdminRole(role))?.id ??
+    roles[0]?.id ??
+    "administrator"
+  );
 }
 
 export function createSeedSnapshot(seed: WorkspaceSeed): WorkspaceSnapshot {
@@ -579,6 +664,8 @@ export function createSeedSnapshot(seed: WorkspaceSeed): WorkspaceSnapshot {
     schemas: cloneData(seed.schemas),
     entries: cloneData(seed.entries),
     assets: cloneData(seed.assets),
+    apiClients: cloneData(seed.apiClients),
+    webhooks: cloneData(seed.webhooks),
     config: cloneData(seed.config),
     role: defaultRoleId(seed.config.roles),
     migrations: [],
@@ -807,7 +894,7 @@ function migrateV2Workspace(
     return {
       id: base.id,
       type: base.type,
-      title: base.title,
+      title: deriveEntryTitle(schema, data, base.title),
       status: base.status,
       authorId: base.authorId,
       locale: base.locale,
@@ -831,6 +918,8 @@ function migrateV2Workspace(
     schemas,
     entries,
     assets,
+    apiClients: cloneData(seed.apiClients),
+    webhooks: cloneData(seed.webhooks),
     config,
     role,
     migrations: [
@@ -872,9 +961,70 @@ export function migrateLegacyWorkspace(
 }
 
 /**
- * Restores a stored payload. Version 3 payloads are read as written (never
- * re-migrated, so ids stay stable); version 2 payloads and legacy collections
- * are migrated.
+ * Upgrades a version 3 payload. Schema and entry shapes are kept as written;
+ * roles gain stable ids and permissions (with user references remapped), entry
+ * titles are recomputed from their title field, and the API client and webhook
+ * collections are seeded.
+ */
+function migrateV3Workspace(
+  raw: MigrationInput,
+  seed: WorkspaceSeed,
+  note: string,
+): WorkspaceSnapshot {
+  const schemas = (Array.isArray(raw.schemas) ? raw.schemas : []).filter(
+    (item): item is Schema =>
+      isRecord(item) &&
+      typeof item.id === "string" &&
+      typeof item.name === "string" &&
+      Array.isArray(item.fields),
+  );
+  if (!schemas.length) return createSeedSnapshot(seed);
+
+  const byId = new Map(schemas.map((schema) => [schema.id, schema]));
+  const entries = (Array.isArray(raw.entries) ? raw.entries : [])
+    .filter(
+      (item): item is Entry => isRecord(item) && typeof item.id === "string",
+    )
+    .map((entry) => {
+      const data = isRecord(entry.data)
+        ? (entry.data as ContentValues)
+        : {};
+      return {
+        ...entry,
+        title: deriveEntryTitle(byId.get(entry.type), data, entry.title),
+      };
+    });
+
+  const config = migrateConfig(raw.config, seed.config);
+  const role = text(raw.role);
+  const previousMigrations = Array.isArray(raw.migrations)
+    ? (raw.migrations as WorkspaceMigration[])
+    : [];
+
+  return {
+    version: WORKSPACE_VERSION,
+    schemas,
+    entries,
+    assets: Array.isArray(raw.assets)
+      ? (raw.assets as Asset[])
+      : cloneData(seed.assets),
+    apiClients: cloneData(seed.apiClients),
+    webhooks: cloneData(seed.webhooks),
+    config,
+    role: config.roles.some((item) => item.id === role)
+      ? role
+      : defaultRoleId(config.roles),
+    migrations: [
+      ...previousMigrations,
+      { version: WORKSPACE_VERSION, appliedAt: nowIso(), note },
+    ],
+  };
+}
+
+/**
+ * Restores a stored payload. Version 4 payloads are read as written (never
+ * re-migrated, so ids stay stable); version 3 and version 2 payloads and legacy
+ * collections are migrated.
  */
 export function restoreSnapshot(
   raw: unknown,
@@ -904,18 +1054,19 @@ export function restoreSnapshot(
     );
 
     // The config drives the role gate, so an unusable one falls back to seed.
-    const config =
-      isRecord(raw.config) &&
-      Array.isArray(raw.config.roles) &&
-      raw.config.roles.length > 0
-        ? (raw.config as unknown as WorkspaceConfig)
-        : cloneData(seed.config);
+    const config = migrateConfig(raw.config, seed.config);
     const role = text(raw.role);
     const snapshot: WorkspaceSnapshot = {
       version: WORKSPACE_VERSION,
       schemas,
       entries,
       assets: Array.isArray(raw.assets) ? (raw.assets as Asset[]) : [],
+      apiClients: Array.isArray(raw.apiClients)
+        ? (raw.apiClients as ApiClient[])
+        : [],
+      webhooks: Array.isArray(raw.webhooks)
+        ? (raw.webhooks as Webhook[])
+        : [],
       config,
       role: config.roles.some((item) => item.id === role)
         ? role
@@ -925,6 +1076,17 @@ export function restoreSnapshot(
         : [],
     };
     return { snapshot, migrated: false };
+  }
+
+  if (raw.version === 3) {
+    return {
+      snapshot: migrateV3Workspace(
+        raw as MigrationInput,
+        seed,
+        "Migrated workspace snapshot from version 3",
+      ),
+      migrated: true,
+    };
   }
 
   if (raw.version === 2) {

@@ -67,6 +67,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
   const [fieldSearch, setFieldSearch] = useState("");
   const [drag, setDrag] = useState(-1);
   const [dirty, setDirty] = useState(false);
+  const [changes, setChanges] = useState({ fields: false, metadata: false });
   const [options, setOptions] = useState({
     required: false,
     localized: false,
@@ -92,19 +93,34 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
     defaultValues: { name: "", help: "" },
   });
 
-  function update(next: Schema) {
+  /**
+   * Persists a schema edit and stamps `updatedAt`. `fields` marks a change to
+   * the field collection (add/edit/remove/reorder); only field-set changes
+   * bump `version`, and only once the change is saved or published.
+   */
+  function update(next: Schema, change: "fields" | "metadata" = "metadata") {
     setList((current) =>
-      current.map((item) => (item.api === selected ? next : item)),
+      current.map((item) =>
+        item.api === selected
+          ? { ...next, updatedAt: new Date().toISOString() }
+          : item,
+      ),
     );
     setDirty(true);
+    setChanges((current) => ({ ...current, [change]: true }));
+  }
+
+  function resetChanges() {
+    setDirty(false);
+    setChanges({ fields: false, metadata: false });
   }
 
   function move(from: number, to: number) {
-    if (!schema || to < 0 || to >= schema.fields.length) return;
+    if (!schema || to < 0 || to >= schema.fields.length || from === to) return;
     const fields = [...schema.fields];
     const [moved] = fields.splice(from, 1);
     fields.splice(to, 0, moved);
-    update({ ...schema, fields });
+    update({ ...schema, fields }, "fields");
   }
 
   function openCreate() {
@@ -149,7 +165,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
         }
         description={
           schema
-            ? `API identifier: ${schema.api} · ${schema.kind} · Schema v1`
+            ? `API identifier: ${schema.api} · ${schema.kind} · Schema v${schema.version}`
             : componentMode
               ? "Build once. Reuse field groups across your content and page sections."
               : "Define the structure of your content. We’ll take care of the forms."
@@ -162,7 +178,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
               size="app"
               onClick={() => {
                 setSelected("");
-                setDirty(false);
+                resetChanges();
               }}
             >
               Back to list
@@ -286,6 +302,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                         onClick={() => {
                           setSelected(item.api);
                           setTab("Fields");
+                          resetChanges();
                         }}
                       >
                         <span className="rounded-lg border border-violet-100 bg-brand-soft p-2.5 text-brand dark:border-violet-500/20">
@@ -322,6 +339,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                         onClick={() => {
                           setSelected(item.api);
                           setTab("Fields");
+                          resetChanges();
                         }}
                       >
                         <Icon name="chevron" size={17} />
@@ -498,7 +516,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                     {[
                       ["Fields", schema.fields.length],
                       ["Existing entries", count(schema)],
-                      ["Schema version", "v1"],
+                      ["Schema version", `v${schema.version}`],
                     ].map(([label, value]) => (
                       <div
                         key={String(label)}
@@ -567,9 +585,10 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                 <TextField
                   id="schema-name"
                   value={schema.name}
-                  onChange={(event) =>
-                    update({ ...schema, name: event.target.value })
-                  }
+                  onChange={(event) => {
+                    if (event.target.value === schema.name) return;
+                    update({ ...schema, name: event.target.value });
+                  }}
                 />
               </FormField>
               <FormField
@@ -588,9 +607,10 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                 <TextAreaField
                   id="schema-description"
                   value={schema.description}
-                  onChange={(event) =>
-                    update({ ...schema, description: event.target.value })
-                  }
+                  onChange={(event) => {
+                    if (event.target.value === schema.description) return;
+                    update({ ...schema, description: event.target.value });
+                  }}
                 />
               </FormField>
               {[
@@ -620,21 +640,25 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
           {tab === "Version history" && (
             <div className="max-w-3xl rounded-[10px] border border-line bg-surface p-6">
               <h2 className="mb-5 font-semibold">Schema history</h2>
-              {[
-                "Current schema",
-                "Added localization support",
-                "Initial schema created",
-              ].map((label, index) => (
+              {Array.from(
+                { length: Math.min(schema.version, 3) },
+                (_, index) => ({
+                  version: schema.version - index,
+                  label: index === 0 ? "Current schema" : "Previous version",
+                }),
+              ).map((item, index) => (
                 <div
-                  key={label}
+                  key={item.version}
                   className="flex items-center justify-between gap-3 border-t border-line py-4"
                 >
                   <div>
                     <p className="text-sm font-medium">
-                      v{3 - index} · {label}
+                      v{item.version} · {item.label}
                     </p>
                     <p className="mt-1 text-xs text-subtle">
-                      Alex Morgan · October {20 - index}, 2025
+                      {index === 0
+                        ? `Last updated ${formatDate(schema.updatedAt)}`
+                        : "Previous definitions are not retained in this prototype"}
                     </p>
                   </div>
                   <Button
@@ -840,10 +864,19 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                 required: options.required,
                 localized: options.localized,
               };
+              const currentField =
+                fieldIndex >= 0 ? schema.fields[fieldIndex] : undefined;
+              if (
+                currentField &&
+                JSON.stringify(currentField) === JSON.stringify(nextField)
+              ) {
+                setDialog("");
+                return;
+              }
               const fields = [...schema.fields];
               if (fieldIndex >= 0) fields[fieldIndex] = nextField;
               else fields.push(nextField);
-              update({ ...schema, fields });
+              update({ ...schema, fields }, "fields");
               setDialog("");
               notify("Field configuration saved");
             })}
@@ -1044,14 +1077,33 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                 size="app"
                 onClick={() => {
                   if (dialog === "Remove field" && schema) {
-                    update({
-                      ...schema,
-                      fields: schema.fields.filter(
-                        (_, index) => index !== fieldIndex,
-                      ),
-                    });
-                  } else {
-                    setDirty(false);
+                    update(
+                      {
+                        ...schema,
+                        version: schema.version + 1,
+                        fields: schema.fields.filter(
+                          (_, index) => index !== fieldIndex,
+                        ),
+                      },
+                      "fields",
+                    );
+                    resetChanges();
+                  } else if (schema) {
+                    if (changes.fields || changes.metadata) {
+                      const published: Schema = {
+                        ...schema,
+                        version: changes.fields
+                          ? schema.version + 1
+                          : schema.version,
+                        updatedAt: new Date().toISOString(),
+                      };
+                      setList((current) =>
+                        current.map((item) =>
+                          item.api === selected ? published : item,
+                        ),
+                      );
+                    }
+                    resetChanges();
                   }
                   setDialog("");
                   notify(

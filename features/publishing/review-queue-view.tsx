@@ -165,7 +165,7 @@ export function ReviewQueueView() {
             <StatusBadge status="In Review" />
             <h3 className="text-xl font-semibold">{selected?.title}</h3>
             <p className="text-sm leading-7 text-subtle">
-              {formatContentValue(selected?.data.Summary) ||
+              {formatContentValue(selected?.data.summary) ||
                 "This content version has been submitted for editorial review."}
             </p>
             <div className="rounded-lg bg-canvas p-4 text-sm">

@@ -18,7 +18,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
-import type { EntryStatus } from "@/types/content";
+import type { Entry, EntryStatus } from "@/types/content";
 
 const timezones = ["UTC", "America/New_York", "Asia/Tehran"];
 
@@ -26,7 +26,7 @@ export function ScheduledPublicationsView() {
   const { entries, schemas, setEntries, notify } = useWorkspace();
   const [search, setSearch] = useState("");
   const [timezone, setTimezone] = useState("UTC");
-  const [scheduledDate, setScheduledDate] = useState("2025-10-23T09:00");
+  const [scheduledDate, setScheduledDate] = useState("");
   const [dialog, setDialog] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const schemaName = (schemaId: string) =>
@@ -38,6 +38,17 @@ export function ScheduledPublicationsView() {
       entry.title.toLowerCase().includes(search.toLowerCase()),
   );
   const selected = entries.find((entry) => entry.id === selectedId);
+  const dateValueFor = (entry: Entry | undefined) => {
+    if (!entry) return "";
+    const schema = schemas.find((item) => item.id === entry.type);
+    const field = schema?.fields.find(
+      (item) => item.type === "DateTime" || item.type === "Date",
+    );
+    const value = field ? entry.data[field.key] : undefined;
+    const iso =
+      typeof value === "string" && value ? value : entry.updatedAt;
+    return iso ? iso.slice(0, 16) : "";
+  };
 
   function changeStatus(status: EntryStatus) {
     void setEntries((current) =>
@@ -51,13 +62,17 @@ export function ScheduledPublicationsView() {
     setDialog("");
   }
 
-  const formattedDate = new Date(scheduledDate).toLocaleString("en-US", {
-    timeZone: timezone,
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  function formatScheduled(entry: Entry) {
+    const value = dateValueFor(entry);
+    if (!value) return "Not scheduled";
+    return new Date(value).toLocaleString("en-US", {
+      timeZone: timezone,
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
 
   return (
     <>
@@ -121,6 +136,7 @@ export function ScheduledPublicationsView() {
                     type="button"
                     onClick={() => {
                       setSelectedId(entry.id);
+                      setScheduledDate(dateValueFor(entry));
                       setDialog("Publication details");
                     }}
                     className="text-start font-medium"
@@ -132,7 +148,9 @@ export function ScheduledPublicationsView() {
                   </button>
                 </TableCell>
                 <TableCell className="px-5">Publish</TableCell>
-                <TableCell className="px-5 text-xs">{formattedDate}</TableCell>
+                <TableCell className="px-5 text-xs">
+                  {formatScheduled(entry)}
+                </TableCell>
                 <TableCell className="px-5">
                   <StatusBadge status={entry.status} />
                 </TableCell>
@@ -142,6 +160,7 @@ export function ScheduledPublicationsView() {
                     size="app"
                     onClick={() => {
                       setSelectedId(entry.id);
+                      setScheduledDate(dateValueFor(entry));
                       setDialog("Publication details");
                     }}
                   >
