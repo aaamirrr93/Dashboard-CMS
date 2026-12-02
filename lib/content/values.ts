@@ -34,6 +34,38 @@ export function isFieldType(value: string): value is FieldType {
   return (FIELD_TYPES as readonly string[]).includes(value);
 }
 
+/** Stable machine key derived from a display label, e.g. "Full name" -> "full_name". */
+export function fieldKeyFromLabel(label: string): string {
+  const key = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return key || "field";
+}
+
+/** Derives a field key that is unique within a schema, suffixing on conflict. */
+export function uniqueFieldKey(
+  fields: Array<{ key: string }>,
+  label: string,
+): string {
+  const base = fieldKeyFromLabel(label);
+  const taken = new Set(fields.map((field) => field.key));
+  if (!taken.has(base)) return base;
+  let suffix = 2;
+  while (taken.has(`${base}_${suffix}`)) suffix += 1;
+  return `${base}_${suffix}`;
+}
+
+/** Creates a stable record id for new content. */
+export function createId(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  fallbackBlockCounter += 1;
+  return `id-runtime-${fallbackBlockCounter}`;
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -137,7 +169,7 @@ export function parseLegacyComponent(raw: string): ContentValues | undefined {
  */
 export function parseBlockArray(
   raw: unknown,
-  entryId: number,
+  entryId: string,
 ): BlockInstance[] | undefined {
   let value: unknown = raw;
   if (typeof raw === "string") {
@@ -215,29 +247,29 @@ export function isEmptyContentValue(value: ContentValue | undefined): boolean {
 export function buildDefaultData(fields: FieldDef[]): ContentValues {
   const data: ContentValues = {};
   for (const field of fields) {
-    if (isInternalKey(field.name)) continue;
+    if (isInternalKey(field.key)) continue;
     switch (field.type) {
       case "Boolean":
-        data[field.name] = false;
+        data[field.key] = false;
         break;
       case "Number":
       case "Decimal":
       case "Media":
       case "Relation":
       case "JSON":
-        data[field.name] = null;
+        data[field.key] = null;
         break;
       case "Multiple Media":
       case "Multi-select":
       case "Checkbox":
       case "Dynamic Zone":
-        data[field.name] = [];
+        data[field.key] = [];
         break;
       case "Component":
-        data[field.name] = {};
+        data[field.key] = {};
         break;
       default:
-        data[field.name] = field.cardinality === "many" ? [] : "";
+        data[field.key] = field.cardinality === "many" ? [] : "";
     }
   }
   return data;

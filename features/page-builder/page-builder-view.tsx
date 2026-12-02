@@ -17,6 +17,9 @@ import { Button } from "@/components/ui/button";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
 import { componentSchemas } from "@/lib/seed-data";
 import { createBlockId } from "@/lib/content/values";
+
+const componentName = (id: string) =>
+  componentSchemas.find((component) => component.id === id)?.name ?? id;
 import { buildFormDefaults, buildFormSchema } from "@/schemas/forms";
 import type { BlockInstance } from "@/types/content";
 
@@ -42,9 +45,9 @@ const settingsFields = [
  * deterministic; blocks added or duplicated at runtime get generated ids.
  */
 const initialBlocks: BlockInstance[] = [
-  "Hero Section",
-  "Rich Text Section",
-  "Call to Action",
+  "section-hero",
+  "section-rich-text",
+  "section-cta",
 ].map((component, index) => ({
   id: `block-initial-${index + 1}`,
   component,
@@ -94,7 +97,7 @@ export function PageBuilderView() {
           variant="app"
           size="app"
           onClick={() => {
-            const entry = entries.find((item) => item.type === "Pages");
+            const entry = entries.find((item) => item.type === "pages");
             if (entry) {
               setEntries((current) =>
                 current.map((item) =>
@@ -104,10 +107,10 @@ export function PageBuilderView() {
                         title: pageName,
                         data: {
                           ...item.data,
-                          Sections: blocks,
+                          sections: blocks,
                         },
                         status: "Draft",
-                        updated: "Just now",
+                        updatedAt: new Date().toISOString(),
                       }
                     : item,
                 ),
@@ -176,14 +179,14 @@ export function PageBuilderView() {
                     <Icon
                       name={
                         componentSchemas.find(
-                          (item) => item.name === block.component,
+                          (item) => item.id === block.component,
                         )?.icon || "layers"
                       }
                       size={16}
                     />
                   </span>
                   <span className="flex-1 text-sm font-semibold">
-                    {block.component}
+                    {componentName(block.component)}
                     <span className="ms-2 text-xs font-normal text-subtle">
                       #{index + 1}
                     </span>
@@ -243,12 +246,12 @@ export function PageBuilderView() {
                     <div>
                       <p className="text-lg font-semibold">
                         {String(block.fields.heading ?? "") ||
-                          `Your ${block.component.toLowerCase()} heading`}
+                          `Your ${componentName(block.component).toLowerCase()} heading`}
                       </p>
                       <p className="mt-2 text-sm text-subtle">
                         Component:{" "}
                         {componentSchemas.find(
-                          (item) => item.name === block.component,
+                          (item) => item.id === block.component,
                         )?.api || block.component}{" "}
                         · version 1
                       </p>
@@ -260,7 +263,7 @@ export function PageBuilderView() {
                     >
                       <TextField
                         id={`block-heading-${index}`}
-                        placeholder={`Enter ${block.component.toLowerCase()} heading...`}
+                        placeholder={`Enter ${componentName(block.component).toLowerCase()} heading...`}
                         value={String(block.fields.heading ?? "")}
                         onChange={(event) =>
                           setBlocks((current) =>
@@ -345,7 +348,7 @@ export function PageBuilderView() {
                     ...current,
                     {
                       id: createBlockId(),
-                      component: component.name,
+                      component: component.id,
                       fields: { heading: "" },
                     },
                   ]);
@@ -371,7 +374,7 @@ export function PageBuilderView() {
           title="Remove block"
           open
           onOpenChange={() => setDialog("")}
-          description={`Remove “${blocks[selectedId]?.component ?? ""}” from this page? This changes the local page composition only.`}
+          description={`Remove “${componentName(blocks[selectedId]?.component ?? "")}” from this page? This changes the local page composition only.`}
           confirmLabel="Confirm"
           danger
           onSubmit={() => {

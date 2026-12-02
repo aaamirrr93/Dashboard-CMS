@@ -8,6 +8,7 @@ import type {
 import {
   CORRUPT_BACKUP_KEY,
   LEGACY_STORAGE_KEYS,
+  PREVIOUS_STORAGE_KEYS,
   WORKSPACE_STORAGE_KEY,
   createSeedSnapshot,
   migrateLegacyWorkspace,
@@ -49,6 +50,20 @@ export function createLocalStorageRepository(
       return resolveStorage().getItem(WORKSPACE_STORAGE_KEY);
     } catch {
       throw new Error("Could not read content from browser storage.");
+    }
+  }
+
+  /** Reads the previous snapshot key; it is migrated once into the current one. */
+  function readPreviousRaw(): string | null {
+    try {
+      const storage = resolveStorage();
+      for (const key of PREVIOUS_STORAGE_KEYS) {
+        const raw = storage.getItem(key);
+        if (raw !== null) return raw;
+      }
+      return null;
+    } catch {
+      return null;
     }
   }
 
@@ -112,6 +127,20 @@ export function createLocalStorageRepository(
   function load(): WorkspaceSnapshot {
     const raw = readRaw();
     if (raw === null) {
+      const previous = readPreviousRaw();
+      if (previous !== null) {
+        try {
+          const parsed = JSON.parse(previous) as unknown;
+          const { snapshot } = restoreSnapshot(parsed, seed);
+          writeSnapshot(snapshot);
+          return snapshot;
+        } catch {
+          return recover(
+            previous,
+            "Recovered unreadable forma-workspace-v2 payload",
+          );
+        }
+      }
       const legacy = readLegacy();
       if (legacy) {
         const migrated = migrateLegacyWorkspace(legacy, seed);
@@ -127,7 +156,7 @@ export function createLocalStorageRepository(
     try {
       parsed = JSON.parse(raw) as unknown;
     } catch {
-      return recover(raw, "Recovered unreadable forma-workspace-v2 payload");
+      return recover(raw, "Recovered unreadable forma-workspace-v3 payload");
     }
 
     try {
@@ -135,7 +164,7 @@ export function createLocalStorageRepository(
       if (migrated) writeSnapshot(snapshot);
       return snapshot;
     } catch {
-      return recover(raw, "Recovered invalid forma-workspace-v2 payload");
+      return recover(raw, "Recovered invalid forma-workspace-v3 payload");
     }
   }
 

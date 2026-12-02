@@ -9,6 +9,8 @@ import { PageHeader, Panel, PanelHeader } from "@/components/shared/page-header"
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
+import { formatRelativeTime } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
 const quickActions = [
@@ -44,9 +46,14 @@ const quickActions = [
 
 export function DashboardView() {
   const router = useRouter();
-  const { entries, schemas, role } = useWorkspace();
+  const { entries, schemas, role, config } = useWorkspace();
   const [period, setPeriod] = useState("Last 7 days");
   const [tab, setTab] = useState("All content");
+  const now = useNow();
+  const userName = (userId: string) =>
+    config.users.find((user) => user.id === userId)?.name ?? "Unknown user";
+  const schemaName = (schemaId: string) =>
+    schemas.find((schema) => schema.id === schemaId)?.name ?? schemaId;
 
   const published = entries.filter((entry) => entry.status === "Published");
   const draft = entries.filter((entry) => entry.status === "Draft");
@@ -95,7 +102,7 @@ export function DashboardView() {
 
   const maxEntries = Math.max(
     ...schemas.map(
-      (schema) => entries.filter((entry) => entry.type === schema.name).length,
+      (schema) => entries.filter((entry) => entry.type === schema.id).length,
     ),
     1,
   );
@@ -226,14 +233,14 @@ export function DashboardView() {
               <div className="flex h-[95px] items-end gap-2.5 pt-2">
                 {schemas.map((schema) => {
                   const all = entries.filter(
-                    (entry) => entry.type === schema.name,
+                    (entry) => entry.type === schema.id,
                   );
                   const live = all.filter(
                     (entry) => entry.status === "Published",
                   ).length;
                   return (
                     <div
-                      key={schema.name}
+                      key={schema.id}
                       className="relative flex h-full flex-1 items-end justify-center rounded-t-md bg-canvas"
                     >
                       <div
@@ -261,7 +268,7 @@ export function DashboardView() {
               <div className="mt-2 flex justify-around gap-1">
                 {schemas.map((schema) => (
                   <span
-                    key={schema.name}
+                    key={schema.id}
                     className="max-w-16 truncate text-xs text-subtle"
                   >
                     {schema.name === "Global settings"
@@ -312,7 +319,7 @@ export function DashboardView() {
                     {entry.title}
                   </span>
                   <span className="mt-1 block text-xs text-subtle">
-                    {entry.type} · 09:00 AM UTC
+                    {schemaName(entry.type)} · 09:00 AM UTC
                   </span>
                   <span className="mt-2 inline-block text-xs text-brand">
                     Scheduled to publish
@@ -395,7 +402,7 @@ export function DashboardView() {
                         <span className="rounded-md border border-line p-2 text-subtle">
                           <Icon
                             name={
-                              schemas.find((schema) => schema.name === entry.type)
+                              schemas.find((schema) => schema.id === entry.type)
                                 ?.icon || "file"
                             }
                             size={16}
@@ -404,7 +411,7 @@ export function DashboardView() {
                         <span className="text-sm font-medium">
                           {entry.title}
                           <span className="mt-0.5 block text-xs font-normal text-subtle">
-                            {entry.type}
+                            {schemaName(entry.type)}
                           </span>
                         </span>
                       </button>
@@ -414,9 +421,9 @@ export function DashboardView() {
                     </td>
                     <td className="px-5 py-3">
                       <div className="flex items-center gap-2">
-                        <Avatar name={entry.author} small />
+                        <Avatar name={userName(entry.authorId)} small />
                         <span className="text-xs text-subtle">
-                          {entry.updated}
+                          {formatRelativeTime(entry.updatedAt, now)}
                         </span>
                       </div>
                     </td>
@@ -448,9 +455,11 @@ export function DashboardView() {
                 {index < 3 && (
                   <span className="absolute start-[15px] top-9 h-[calc(100%-12px)] w-px bg-line" />
                 )}
-                <Avatar name={entry.author} />
+                <Avatar name={userName(entry.authorId)} />
                 <div className="min-w-0 text-xs leading-5">
-                  <span className="font-semibold">{entry.author}</span>
+                  <span className="font-semibold">
+                    {userName(entry.authorId)}
+                  </span>
                   <span className="text-subtle">
                     {" "}
                     {entry.status === "Published"
@@ -466,7 +475,9 @@ export function DashboardView() {
                   >
                     {entry.title}
                   </button>
-                  <span className="text-subtle">{entry.updated}</span>
+                  <span className="text-subtle">
+                    {formatRelativeTime(entry.updatedAt, now)}
+                  </span>
                 </div>
               </div>
             ))}

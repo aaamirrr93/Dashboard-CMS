@@ -14,6 +14,7 @@ import {
   isEmptyContentValue,
   splitListValue,
 } from "@/lib/content/values";
+import { componentSchemas } from "@/lib/seed-data";
 import { type EntryFormValues } from "@/schemas/content";
 import type {
   BlockInstance,
@@ -36,12 +37,12 @@ const richTextActions = [
   },
 ];
 
-const blockLibrary = [
-  "Hero Section",
-  "Rich Text Section",
-  "Image with Text",
-  "Feature Grid",
-];
+const blockLibrary = componentSchemas.filter((component) =>
+  component.api.startsWith("sections"),
+);
+
+const componentName = (id: string) =>
+  componentSchemas.find((component) => component.id === id)?.name ?? id;
 
 const fallbackSelectOptions = ["Design", "Engineering", "Editorial"];
 
@@ -84,13 +85,13 @@ function blocksFor(field: FieldDef, value: ContentValue | undefined): BlockRow[]
     if (!Array.isArray(value)) return [];
     return value.flatMap((item, index) => {
       const record = asRecord(item as ContentValue);
-      return record ? [toRow(record, `${field.name}-${index}`)] : [];
+      return record ? [toRow(record, `${field.key}-${index}`)] : [];
     });
   }
 
   const record = asRecord(value);
   return record && typeof record.component === "string"
-    ? [toRow(record, field.name)]
+    ? [toRow(record, field.key)]
     : [];
 }
 
@@ -111,7 +112,7 @@ export function DynamicForm({
   onMedia,
 }: {
   fields: FieldDef[];
-  onMedia: (name: string) => void;
+  onMedia: (key: string) => void;
 }) {
   const { setValue, watch, formState } =
     useFormContext<EntryFormValues>();
@@ -124,9 +125,9 @@ export function DynamicForm({
   return (
     <div className="space-y-6">
       {fields.map((field) => {
-        const id = `field-${field.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-        const error = formState.errors[field.name]?.message as string | undefined;
-        const value = values[field.name];
+        const id = `field-${field.key}`;
+        const error = formState.errors[field.key]?.message as string | undefined;
+        const value = values[field.key];
         const text = formatContentValue(value);
         const help =
           field.help ||
@@ -136,7 +137,7 @@ export function DynamicForm({
 
         return (
           <FormField
-            key={field.name}
+            key={field.key}
             label={field.name}
             htmlFor={id}
             required={field.required}
@@ -150,7 +151,7 @@ export function DynamicForm({
                 rows={field.type === "JSON" ? 7 : 3}
                 placeholder={`Enter ${field.name.toLowerCase()}...`}
                 value={text}
-                onChange={(event) => update(field.name, event.target.value)}
+                onChange={(event) => update(field.key, event.target.value)}
               />
             ) : field.type === "Rich Text" ? (
               <div className="overflow-hidden rounded-lg border border-line">
@@ -161,7 +162,7 @@ export function DynamicForm({
                       type="button"
                       aria-label={action.label}
                       className={`min-h-10 min-w-10 rounded text-sm hover:bg-elevated ${index === 0 ? "font-bold" : ""} ${index === 1 ? "italic" : ""}`}
-                      onClick={() => update(field.name, `${text}${action.token}`)}
+                      onClick={() => update(field.key, `${text}${action.token}`)}
                     >
                       {action.glyph}
                     </button>
@@ -174,13 +175,13 @@ export function DynamicForm({
                   placeholder="Start writing your content..."
                   className="w-full resize-y bg-surface p-4 text-sm leading-7"
                   value={text}
-                  onChange={(event) => update(field.name, event.target.value)}
+                  onChange={(event) => update(field.key, event.target.value)}
                 />
               </div>
             ) : field.type.includes("Media") ? (
               <button
                 type="button"
-                onClick={() => onMedia(field.name)}
+                onClick={() => onMedia(field.key)}
                 className="flex min-h-32 w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line bg-canvas text-sm text-subtle"
               >
                 <Icon name="image" size={25} />
@@ -198,12 +199,12 @@ export function DynamicForm({
                   onChange={(event) => {
                     const label = event.target.value;
                     if (!label) {
-                      update(field.name, field.cardinality === "many" ? [] : null);
+                      update(field.key, field.cardinality === "many" ? [] : null);
                       return;
                     }
                     const ref = { id: null, label, type: field.target };
                     update(
-                      field.name,
+                      field.key,
                       field.cardinality === "many" ? [ref] : ref,
                     );
                   }}
@@ -221,7 +222,7 @@ export function DynamicForm({
                     aria-label="Clear relation"
                     className="inline-flex size-11 shrink-0 items-center justify-center rounded-[7px] text-subtle hover:bg-elevated hover:text-ink"
                     onClick={() =>
-                      update(field.name, field.cardinality === "many" ? [] : null)
+                      update(field.key, field.cardinality === "many" ? [] : null)
                     }
                   >
                     <Icon name="x" size={17} />
@@ -236,7 +237,7 @@ export function DynamicForm({
                   aria-label={field.name}
                   className="size-5 accent-violet-600"
                   checked={value === true}
-                  onChange={(event) => update(field.name, event.target.checked)}
+                  onChange={(event) => update(field.key, event.target.checked)}
                 />
                 {value === true ? "Enabled" : "Disabled"}
               </label>
@@ -264,7 +265,7 @@ export function DynamicForm({
                                 )
                               : [];
                             update(
-                              field.name,
+                              field.key,
                               event.target.checked
                                 ? [...current, option]
                                 : current.filter((item) => item !== option),
@@ -285,7 +286,7 @@ export function DynamicForm({
                     className="size-5 accent-violet-600"
                     checked={Array.isArray(value) ? value.length > 0 : value === true}
                     onChange={(event) =>
-                      update(field.name, event.target.checked ? ["Enabled"] : [])
+                      update(field.key, event.target.checked ? ["Enabled"] : [])
                     }
                   />
                   {Array.isArray(value) && value.length > 0 ? "Enabled" : "Disabled"}
@@ -296,7 +297,7 @@ export function DynamicForm({
                 id={id}
                 aria-label={field.name}
                 value={text}
-                onChange={(event) => update(field.name, event.target.value)}
+                onChange={(event) => update(field.key, event.target.value)}
               >
                 <option value="">Select an option</option>
                 {(field.options?.length ? field.options : fallbackSelectOptions).map(
@@ -310,13 +311,13 @@ export function DynamicForm({
                 {blocksFor(field, value).map((row, index) => (
                   <div key={row.id} className="rounded border border-line p-3">
                     <div className="mb-3 flex items-center justify-between text-sm">
-                      <span>{row.component}</span>
+                      <span>{componentName(row.component)}</span>
                       <button
                         type="button"
                         aria-label="Remove block"
                         onClick={() =>
                           update(
-                            field.name,
+                            field.key,
                             writeBlocks(
                               field,
                               blocksFor(field, value).filter(
@@ -335,7 +336,7 @@ export function DynamicForm({
                       value={formatContentValue(row.fields.heading)}
                       onChange={(event) =>
                         update(
-                          field.name,
+                          field.key,
                           writeBlocks(
                             field,
                             blocksFor(field, value).map((item, position) =>
@@ -367,7 +368,7 @@ export function DynamicForm({
                       fields: { heading: "" },
                     };
                     update(
-                      field.name,
+                      field.key,
                       writeBlocks(
                         field,
                         field.type === "Component"
@@ -379,7 +380,9 @@ export function DynamicForm({
                 >
                   <option value="">+ Add a reusable block</option>
                   {blockLibrary.map((option) => (
-                    <option key={option}>{option}</option>
+                    <option key={option.id} value={option.id}>
+                      {option.name}
+                    </option>
                   ))}
                 </SelectField>
               </div>
@@ -395,7 +398,7 @@ export function DynamicForm({
                     : text
                 }
                 onChange={(event) =>
-                  update(field.name, splitListValue(event.target.value))
+                  update(field.key, splitListValue(event.target.value))
                 }
               />
             ) : field.type === "Number" || field.type === "Decimal" ? (
@@ -410,11 +413,11 @@ export function DynamicForm({
                 onChange={(event) => {
                   const raw = event.target.value.trim();
                   if (raw === "") {
-                    update(field.name, null);
+                    update(field.key, null);
                     return;
                   }
                   const parsed = Number(raw);
-                  if (Number.isFinite(parsed)) update(field.name, parsed);
+                  if (Number.isFinite(parsed)) update(field.key, parsed);
                 }}
               />
             ) : (
@@ -425,7 +428,7 @@ export function DynamicForm({
                 type={inputTypeFor(field.type)}
                 placeholder={`Enter ${field.name.toLowerCase()}...`}
                 value={text}
-                onChange={(event) => update(field.name, event.target.value)}
+                onChange={(event) => update(field.key, event.target.value)}
               />
             )}
           </FormField>

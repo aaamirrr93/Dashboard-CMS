@@ -66,8 +66,9 @@ export type AssetRef = {
  * resolved to a real entry; the label is kept so nothing is lost.
  */
 export type EntryRef = {
-  id: number | null;
+  id: string | null;
   label: string;
+  /** `Schema.id` of the referenced entry's content type. */
   type?: string;
 };
 
@@ -92,6 +93,12 @@ export type ContentValue =
   | ContentValue[];
 
 export type FieldDef = {
+  /**
+   * Stable machine key (lowercase snake_case). `Entry.data` is keyed by this,
+   * never by the display label, so renaming a field keeps existing values.
+   */
+  key: string;
+  /** Display label shown to editors. */
   name: string;
   type: FieldType;
   required?: boolean;
@@ -99,7 +106,7 @@ export type FieldDef = {
   help?: string;
   /** Allowed values for Select / Multi-select / Radio / Checkbox. */
   options?: string[];
-  /** `Schema.name` of the related collection for Relation fields. */
+  /** `Schema.id` of the related collection for Relation fields. */
   target?: string;
   cardinality?: "one" | "many";
   /** Numeric bounds for Number / Decimal. */
@@ -112,9 +119,9 @@ export type FieldDef = {
   precision?: number;
   /** Whether a Media field accepts more than one asset. */
   multiple?: boolean;
-  /** `Schema.name` of the single nested component for Component fields. */
+  /** `Schema.id` of the single nested component for Component fields. */
   component?: string;
-  /** Allowed `Schema.name` values for Dynamic Zone blocks. */
+  /** Allowed `Schema.id` values for Dynamic Zone blocks. */
   components?: string[];
   mediaTypes?: MediaKind[];
   /** Preserved metadata that had no typed home during migration. */
@@ -122,6 +129,8 @@ export type FieldDef = {
 };
 
 export type Schema = {
+  /** Stable identity used by entries, relations and blocks. */
+  id: string;
   name: string;
   api: string;
   kind: SchemaKind;
@@ -129,22 +138,26 @@ export type Schema = {
   description: string;
   /** Definition version, starting at 1 for migrated schemas. */
   version: number;
-  /** Field name used as the entry title in editors and lists. */
+  /** `FieldDef.key` used as the entry title in editors and lists. */
   titleField?: string;
   fields: FieldDef[];
+  createdAt: string;
+  updatedAt: string;
   legacy?: Record<string, string>;
 };
 
 export type Entry = {
-  id: number;
-  /** `Schema.name` of the entry's content type. */
+  id: string;
+  /** `Schema.id` of the entry's content type. */
   type: string;
   title: string;
   status: EntryStatus;
-  author: string;
+  /** `WorkspaceUser.id` of the author. */
+  authorId: string;
   locale: string;
-  /** Display string carried over from the prototype; ISO date lands in Phase 2. */
-  updated: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Values keyed by `FieldDef.key`. */
   data: ContentValues;
 };
 
@@ -152,10 +165,13 @@ export type Asset = {
   id: string;
   name: string;
   type: MediaKind;
-  size: string;
+  sizeBytes: number;
+  mimeType: string;
   color: string;
   art: string;
   alt: string;
+  createdAt: string;
+  updatedAt: string;
   url?: string;
 };
 
@@ -198,7 +214,9 @@ export type WorkspaceUser = {
   email: string;
   roleId: RoleId;
   active: boolean;
-  lastLogin?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
 };
 
 export type WorkspaceSettings = {

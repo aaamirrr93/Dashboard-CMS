@@ -30,10 +30,13 @@ import {
   type EntryFormValues,
 } from "@/schemas/content";
 import {
+  createId,
   formatContentValue,
   isEmptyContentValue,
   isInternalKey,
 } from "@/lib/content/values";
+import { formatDate, formatRelativeTime } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
 import type {
   ContentValues,
   Entry,
@@ -72,28 +75,32 @@ const statusConfirm: Record<string, { status: EntryStatus; label: string }> = {
 };
 
 export function ContentManagerView() {
-  const { schemas, entries, setEntries, notify, role } = useWorkspace();
-  const [type, setType] = useState("Articles");
+  const { schemas, entries, setEntries, config, notify, role } =
+    useWorkspace();
+  const [type, setType] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("All statuses");
   const [author, setAuthor] = useState("All authors");
   const [locale, setLocale] = useState("All locales");
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState(false);
-  const [selected, setSelected] = useState<number[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
   const [editor, setEditor] = useState<Entry | null>(null);
   const [editorLocale, setEditorLocale] = useState("en");
   const [dialog, setDialog] = useState("");
   const [mediaField, setMediaField] = useState("");
   const [version, setVersion] = useState(3);
   const [snapshots, setSnapshots] = useState<
-    Record<number, ContentValues[]>
+    Record<string, ContentValues[]>
   >({});
   const [more, setMore] = useState(false);
+  const now = useNow();
 
-  const schema = schemas.find((item) => item.name === type) || schemas[0];
+  const schema = schemas.find((item) => item.id === type) || schemas[0];
   const editorSchema =
-    schemas.find((item) => item.name === editor?.type) || schema;
+    schemas.find((item) => item.id === editor?.type) || schema;
+  const userName = (userId: string) =>
+    config.users.find((user) => user.id === userId)?.name ?? "Unknown user";
 
   // The resolver must follow the entry being edited, not the schema that was
   // active when the form was created; `open()` points it at the entry's type.
@@ -114,32 +121,39 @@ export function ContentManagerView() {
   const filtered = entries
     .filter(
       (entry) =>
-        entry.type === type &&
+        entry.type === schema?.id &&
         entry.title.toLowerCase().includes(search.toLowerCase()) &&
         (status === "All statuses" || status === entry.status) &&
-        (author === "All authors" || author === entry.author) &&
+        (author === "All authors" || author === entry.authorId) &&
         (locale === "All locales" || locale === entry.locale),
     )
-    .sort((a, b) => (sort ? a.title.localeCompare(b.title) : b.id - a.id));
+    .sort((a, b) =>
+      sort ? a.title.localeCompare(b.title) : b.updatedAt.localeCompare(a.updatedAt),
+    );
   const paged = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const missing = editorSchema.fields
-    .filter((field) => field.required && isEmptyContentValue(values[field.name]))
+    .filter((field) => field.required && isEmptyContentValue(values[field.key]))
     .map((field) => field.name);
 
   function open(entry?: Entry) {
+    const now = new Date().toISOString();
     const next: Entry =
       entry ??
       ({
-        id: Date.now(),
-        type,
-        title: `Untitled ${type.replace(/s$/, "")}`,
+        id: createId(),
+        type: editorSchema.id,
+        title: `Untitled ${editorSchema.name.replace(/s$/, "")}`,
         status: "Draft",
-        author: "Alex Morgan",
+        authorId:
+          config.users.find((user) => user.roleId === role)?.id ??
+          config.users[0]?.id ??
+          "",
         locale: "en",
-        updated: "Just now",
+        createdAt: now,
+        updatedAt: now,
         data: {},
       } satisfies Entry);
-    const nextSchema = schemas.find((item) => item.name === next.type) || schema;
+    const nextSchema = schemas.find((item) => item.id === next.type) || schema;
     editorSchemaRef.current = nextSchema;
     setEditor(next);
     setEditorLocale(next.locale);
@@ -151,18 +165,22 @@ export function ContentManagerView() {
     const valid = await form.trigger();
     if (!valid) return false;
     const nextValues = form.getValues() as ContentValues;
-    const slug = formatContentValue(nextValues.Slug);
-    const translation = entries.find(
-      (entry) =>
-        entry.type === editor.type &&
-        entry.locale === editorLocale &&
-        formatContentValue(entry.data.Slug) === slug,
-    );
+    const slugKey = editorSchema.fields.find((field) => field.type === "UID")?.key;
+    const slug = slugKey ? formatContentValue(nextValues[slugKey]) : "";
+    const translation = slug
+      ? entries.find(
+          (entry) =>
+            entry.type === editor.type &&
+            entry.locale === editorLocale &&
+            slugKey !== undefined &&
+            formatContentValue(entry.data[slugKey]) === slug,
+        )
+      : undefined;
     const id =
-      editorLocale === editor.locale ? editor.id : translation?.id ?? Date.now();
+      editorLocale === editor.locale ? editor.id : (translation?.id ?? createId());
     const data: ContentValues = { ...editor.data, ...nextValues };
     const titleKey =
-      editorSchema.titleField ?? editorSchema.fields[0]?.name ?? "";
+      editorSchema.titleField ?? editorSchema.fields[0]?.key ?? "";
     const next: Entry = {
       ...editor,
       id,
@@ -170,7 +188,7 @@ export function ContentManagerView() {
       title: formatContentValue(data[titleKey]) || editor.title,
       status: nextStatus,
       locale: editorLocale,
-      updated: "Just now",
+      updatedAt: new Date().toISOString(),
     };
     setSnapshots((current) => ({
       ...current,
@@ -192,7 +210,7 @@ export function ContentManagerView() {
     setEditorLocale(next);
     if (next === "fa-IR") {
       const translation = entries.find(
-        (entry) => entry.type === type && entry.locale === "fa-IR",
+        (entry) => entry.type === editor?.type && entry.locale === "fa-IR",
       );
       form.reset(defaultsFor(editorSchema, translation?.data ?? {}));
     } else {
@@ -208,12 +226,16 @@ export function ContentManagerView() {
         title={editor ? editor.title : "Content Manager"}
         eyebrow={
           editor
-            ? `Content Manager / ${type} / ${editor.id > 10 ? "New entry" : "Edit entry"}`
+            ? `Content Manager / ${editorSchema.name} / ${
+                entries.some((entry) => entry.id === editor.id)
+                  ? "Edit entry"
+                  : "New entry"
+              }`
             : "Content"
         }
         description={
           editor
-            ? `Generated from ${editorSchema.name} · ${editorSchema.fields.length} fields · Schema v1`
+            ? `Generated from ${editorSchema.name} · ${editorSchema.fields.length} fields · Schema v${editorSchema.version}`
             : "Your content, organized. Create, edit, and publish in one place."
         }
       >
@@ -282,13 +304,13 @@ export function ContentManagerView() {
                 key={item.api}
                 type="button"
                 onClick={() => {
-                  setType(item.name);
+                  setType(item.id);
                   setPage(1);
                   setSelected([]);
                 }}
                 className={cn(
                   "flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-start text-sm",
-                  item.name === type
+                  item.id === schema?.id
                     ? "bg-brand-soft font-medium text-brand"
                     : "text-subtle hover:bg-elevated",
                 )}
@@ -296,7 +318,7 @@ export function ContentManagerView() {
                 <Icon name={item.icon} size={17} />
                 <span className="flex-1">{item.name}</span>
                 <span className="text-xs">
-                  {entries.filter((entry) => entry.type === item.name).length}
+                  {entries.filter((entry) => entry.type === item.id).length}
                 </span>
               </button>
             ))}
@@ -312,7 +334,7 @@ export function ContentManagerView() {
                 <h2 className="text-lg font-semibold">
                   {schema.name}
                   <span className="ms-3 rounded bg-elevated px-2 py-1 text-xs text-subtle">
-                    {entries.filter((entry) => entry.type === type).length}{" "}
+                    {entries.filter((entry) => entry.type === schema?.id).length}{" "}
                     entries
                   </span>
                 </h2>
@@ -331,7 +353,7 @@ export function ContentManagerView() {
                     setSearch(value);
                     setPage(1);
                   }}
-                  placeholder={`Search ${type.toLowerCase()}...`}
+                  placeholder={`Search ${schema.name.toLowerCase()}...`}
                 />
               </div>
               <select
@@ -358,11 +380,17 @@ export function ContentManagerView() {
                 }}
                 className="min-h-11 w-auto rounded-[7px] border border-line bg-surface px-3 py-2.5 text-sm font-normal text-ink"
               >
-                {["All authors", "Alex Morgan", "Jamie Lee", "Taylor Smith"].map(
-                  (option) => (
-                    <option key={option}>{option}</option>
-                  ),
-                )}
+                {[
+                  { id: "All authors", name: "All authors" },
+                  ...config.users.map((user) => ({
+                    id: user.id,
+                    name: user.name,
+                  })),
+                ].map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.name}
+                  </option>
+                ))}
               </select>
               <select
                 aria-label="Locale filter"
@@ -476,12 +504,12 @@ export function ContentManagerView() {
                     </TableCell>
                     <TableCell className="px-4">
                       <span className="flex items-center gap-2">
-                        <Avatar small name={entry.author} />
-                        <span className="text-xs">{entry.author}</span>
+                        <Avatar small name={userName(entry.authorId)} />
+                        <span className="text-xs">{userName(entry.authorId)}</span>
                       </span>
                     </TableCell>
                     <TableCell className="px-4 text-xs text-subtle">
-                      {entry.updated}
+                      {formatRelativeTime(entry.updatedAt, now)}
                     </TableCell>
                     <TableCell className="pe-3">
                       <button
@@ -503,7 +531,7 @@ export function ContentManagerView() {
                 title={
                   search
                     ? "No matching entries"
-                    : `Your ${type.toLowerCase()} start here`
+                    : `Your ${schema.name.toLowerCase()} start here`
                 }
                 description="Create an entry using the form generated from your schema."
               >
@@ -551,7 +579,7 @@ export function ContentManagerView() {
             <div className="flex items-center gap-3">
               <StatusBadge status={editor.status} />
               <span className="text-xs text-subtle">
-                Last saved {editor.updated.toLowerCase()}
+                Last saved {formatRelativeTime(editor.updatedAt, now)}
               </span>
             </div>
             <div className="relative flex gap-2">
@@ -647,11 +675,11 @@ export function ContentManagerView() {
                 <div className="space-y-3 border-t border-line pt-4 text-xs">
                   <div className="flex justify-between">
                     <span className="text-subtle">Created by</span>
-                    <span>{editor.author}</span>
+                    <span>{userName(editor.authorId)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-subtle">Created</span>
-                    <span>Oct 20, 2025</span>
+                    <span>{formatDate(editor.createdAt)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-subtle">Schema version</span>
@@ -704,7 +732,7 @@ export function ContentManagerView() {
           <MediaPicker
             onSelect={(asset) => {
               const target = editorSchema.fields.find(
-                (field) => field.name === mediaField,
+                (field) => field.key === mediaField,
               );
               const ref = { id: asset.id, alt: asset.alt };
               form.setValue(
@@ -731,11 +759,11 @@ export function ContentManagerView() {
             {editorSchema.fields
               .filter(
                 (field) =>
-                  !isInternalKey(field.name) &&
-                  !isEmptyContentValue(values[field.name]),
+                  !isInternalKey(field.key) &&
+                  !isEmptyContentValue(values[field.key]),
               )
               .map((field, index) => (
-                <div key={field.name}>
+                <div key={field.key}>
                   <p className="mb-1 text-xs font-medium tracking-wide text-subtle uppercase">
                     {field.name}
                   </p>
@@ -746,7 +774,7 @@ export function ContentManagerView() {
                         : "text-sm leading-7"
                     }
                   >
-                    {formatContentValue(values[field.name])}
+                    {formatContentValue(values[field.key])}
                   </p>
                 </div>
               ))}
@@ -775,7 +803,7 @@ export function ContentManagerView() {
                   />
                 </div>
                 <p className="mt-2 text-xs text-subtle">
-                  Alex Morgan ·{" "}
+                  {userName(editor?.authorId ?? "")} ·{" "}
                   {index === activeSnapshots.length - 1
                     ? "Latest snapshot"
                     : "Previous snapshot"}
@@ -816,17 +844,17 @@ export function ContentManagerView() {
             </p>
             {editorSchema.fields.map((field) => (
               <div
-                key={field.name}
+                key={field.key}
                 className="border-t border-line py-3"
               >
                 <p className="mb-2 text-sm font-semibold">{field.name}</p>
                 <div className="grid grid-cols-2 gap-3 text-sm">
                   <p className="rounded bg-red-50 p-3 text-red-900 dark:bg-red-500/10 dark:text-red-200">
-                    {formatContentValue(activeSnapshots[version]?.[field.name]) ||
+                    {formatContentValue(activeSnapshots[version]?.[field.key]) ||
                       "Empty"}
                   </p>
                   <p className="rounded bg-emerald-50 p-3 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-200">
-                    {formatContentValue(values[field.name]) || "Empty"}
+                    {formatContentValue(values[field.key]) || "Empty"}
                   </p>
                 </div>
               </div>

@@ -20,13 +20,18 @@ import {
 } from "@/components/ui/table";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
 import { formatContentValue } from "@/lib/content/values";
+import { formatDate } from "@/lib/format";
 import type { EntryStatus } from "@/types/content";
 
 export function ReviewQueueView() {
-  const { entries, setEntries, notify } = useWorkspace();
+  const { entries, schemas, setEntries, config, notify } = useWorkspace();
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState("");
-  const [selectedId, setSelectedId] = useState(0);
+  const [selectedId, setSelectedId] = useState("");
+  const userName = (userId: string) =>
+    config.users.find((user) => user.id === userId)?.name ?? "Unknown user";
+  const schemaName = (schemaId: string) =>
+    schemas.find((schema) => schema.id === schemaId)?.name ?? schemaId;
 
   const rows = entries.filter(
     (entry) =>
@@ -39,7 +44,7 @@ export function ReviewQueueView() {
     void setEntries((current) =>
       current.map((entry) =>
         entry.id === selectedId
-          ? { ...entry, status, updated: "Just now" }
+          ? { ...entry, status, updatedAt: new Date().toISOString() }
           : entry,
       ),
     );
@@ -108,18 +113,18 @@ export function ReviewQueueView() {
                   >
                     {entry.title}
                     <span className="mt-1 block text-xs font-normal text-subtle">
-                      {entry.type} · Version 1 · {entry.locale}
+                      {schemaName(entry.type)} · Version 1 · {entry.locale}
                     </span>
                   </button>
                 </TableCell>
                 <TableCell className="px-5">
                   <span className="flex items-center gap-2">
-                    <Avatar name={entry.author} small />
-                    {entry.author}
+                    <Avatar name={userName(entry.authorId)} small />
+                    {userName(entry.authorId)}
                   </span>
                 </TableCell>
                 <TableCell className="px-5 text-xs text-subtle">
-                  Oct 21, 2025
+                  {formatDate(entry.updatedAt)}
                 </TableCell>
                 <TableCell className="px-5">
                   <StatusBadge status="In Review" />
@@ -164,7 +169,10 @@ export function ReviewQueueView() {
                 "This content version has been submitted for editorial review."}
             </p>
             <div className="rounded-lg bg-canvas p-4 text-sm">
-              <p>Version 1 · Submitted by {selected?.author}</p>
+              <p>
+                Version 1 · Submitted by{" "}
+                {selected ? userName(selected.authorId) : "Unknown user"}
+              </p>
               <p className="mt-2 text-xs text-subtle">
                 Assigned to Alex Morgan · Editorial approval
               </p>

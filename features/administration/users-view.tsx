@@ -19,6 +19,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
+import { createId } from "@/lib/content/values";
+import { formatDate, formatRelativeTime } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
 import type { WorkspaceUser } from "@/types/content";
 
 export function UsersView() {
@@ -29,6 +32,7 @@ export function UsersView() {
   const [dialog, setDialog] = useState("");
   const [detailId, setDetailId] = useState("");
   const [assignedRole, setAssignedRole] = useState("Editor");
+  const now = useNow();
 
   const visible = users.filter((user) =>
     user.name.toLowerCase().includes(search.toLowerCase()),
@@ -113,7 +117,7 @@ export function UsersView() {
                   <StatusBadge status={user.active ? "Active" : "Inactive"} />
                 </TableCell>
                 <TableCell className="px-5 text-xs text-subtle">
-                  {user.lastLogin ?? "—"}
+                  {formatRelativeTime(user.lastLoginAt, now)}
                 </TableCell>
                 <TableCell className="pe-4">
                   <button
@@ -151,8 +155,10 @@ export function UsersView() {
             </div>
             <StatusBadge status={detail.active ? "Active" : "Inactive"} />
             <p className="text-sm text-subtle">
-              Created October 12, 2025 · Last active
-              {detail.lastLogin ? ` ${detail.lastLogin.toLowerCase()}` : " never"}
+              Created {formatDate(detail.createdAt)} · Last active{" "}
+              {detail.lastLoginAt
+                ? formatRelativeTime(detail.lastLoginAt, now).toLowerCase()
+                : "never"}
             </p>
             <FormField label="Assigned role" htmlFor="user-role">
               <SelectField
@@ -251,12 +257,15 @@ export function UsersView() {
             },
           ]}
           onSubmit={(values) => {
+            const now = new Date().toISOString();
             const next: WorkspaceUser = {
-              id: `user-${Date.now()}`,
+              id: createId(),
               name: values.name,
               email: values.email,
               roleId: values.role || roleNames[0] || "Author",
               active: true,
+              createdAt: now,
+              updatedAt: now,
             };
             void setConfig((current) => ({
               ...current,

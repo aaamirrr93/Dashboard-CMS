@@ -19,6 +19,8 @@ import { Button } from "@/components/ui/button";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
 import { buildFormSchema, buildFormDefaults } from "@/schemas/forms";
 import { initialAssets } from "@/lib/seed-data";
+import { createId } from "@/lib/content/values";
+import { formatBytes, formatDate } from "@/lib/format";
 import type { Asset } from "@/types/workspace";
 import { cn } from "@/lib/utils";
 
@@ -103,15 +105,19 @@ function MediaBody({
         className="hidden"
         onChange={(event) => {
           const files = Array.from(event.target.files || []);
+          const now = new Date().toISOString();
           setAssets((current) => [
-            ...files.map((file, index): Asset => ({
-              id: `asset-${Date.now()}-${index}`,
+            ...files.map((file): Asset => ({
+              id: createId(),
               name: file.name,
               type: file.type.startsWith("image/") ? "Image" : "Document",
-              size: `${(file.size / 1024).toFixed(0)} KB`,
+              sizeBytes: file.size,
+              mimeType: file.type || "application/octet-stream",
               color: "#e9e6f4",
               art: file.type.startsWith("image/") ? "shapes" : "pdf",
               alt: "",
+              createdAt: now,
+              updatedAt: now,
               url: file.type.startsWith("image/")
                 ? URL.createObjectURL(file)
                 : undefined,
@@ -290,7 +296,7 @@ function MediaBody({
                       {asset.name}
                     </span>
                     <span className="mt-1 block text-xs text-subtle">
-                      {asset.type} · {asset.size}
+                      {asset.type} · {formatBytes(asset.sizeBytes)}
                     </span>
                   </button>
                   {!picker && (
@@ -354,8 +360,8 @@ function MediaBody({
             >
               <h3 className="font-semibold">{detail.name}</h3>
               <p className="text-xs text-subtle">
-                {detail.type} · {detail.size} · 1600 × 960 px · Uploaded by Alex
-                Morgan
+                {detail.type} · {formatBytes(detail.sizeBytes)} ·{" "}
+                {detail.mimeType} · Uploaded {formatDate(detail.createdAt)}
               </p>
               <FormField
                 label="Alternative text"

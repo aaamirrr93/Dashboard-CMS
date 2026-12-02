@@ -7,18 +7,23 @@ import { PageHeader, Panel } from "@/components/shared/page-header";
 import { SearchField } from "@/components/shared/search-field";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
+import { formatRelativeTime } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
 
 export function ActivityLogsView() {
-  const { logs, entries } = useWorkspace();
+  const { logs, entries, config } = useWorkspace();
+  const userName = (userId: string) =>
+    config.users.find((user) => user.id === userId)?.name ?? "Unknown user";
   const [search, setSearch] = useState("");
   const [detail, setDetail] = useState("");
   const [dialog, setDialog] = useState("");
+  const now = useNow();
 
   const events = [
     ...logs,
     ...entries.map(
       (entry) =>
-        `${entry.author} ${entry.status === "Published" ? "published" : "updated"} ${entry.title} · ${entry.updated}`,
+        `${userName(entry.authorId)} ${entry.status === "Published" ? "published" : "updated"} ${entry.title} · ${formatRelativeTime(entry.updatedAt, now)}`,
     ),
   ].filter((event) => event.toLowerCase().includes(search.toLowerCase()));
 
@@ -49,11 +54,14 @@ export function ActivityLogsView() {
             }
             defaultValue="All users"
           >
-            {["All users", "Alex Morgan", "Jamie Lee", "Taylor Smith"].map(
-              (actor) => (
-                <option key={actor}>{actor}</option>
-              ),
-            )}
+            {[
+              { id: "All users", name: "All users" },
+              ...config.users.map((user) => ({ id: user.id, name: user.name })),
+            ].map((actor) => (
+              <option key={actor.id} value={actor.name}>
+                {actor.name}
+              </option>
+            ))}
           </select>
         </div>
 

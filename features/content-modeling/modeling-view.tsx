@@ -34,7 +34,13 @@ import {
   fieldDefinitionSchema,
 } from "@/schemas/forms";
 import { type EntryFormValues } from "@/schemas/content";
-import { isFieldType } from "@/lib/content/values";
+import {
+  createId,
+  fieldKeyFromLabel,
+  isFieldType,
+  uniqueFieldKey,
+} from "@/lib/content/values";
+import { formatDate } from "@/lib/format";
 import type { FieldDef, Schema, SchemaKind } from "@/types/content";
 import { cn } from "@/lib/utils";
 
@@ -52,7 +58,11 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
   const [tab, setTab] = useState("Fields");
   const [dialog, setDialog] = useState("");
   const [kind, setKind] = useState<SchemaKind>("Collection Type");
-  const [field, setField] = useState<FieldDef>({ name: "", type: "Text" });
+  const [field, setField] = useState<FieldDef>({
+    key: "",
+    name: "",
+    type: "Text",
+  });
   const [fieldIndex, setFieldIndex] = useState(-1);
   const [fieldSearch, setFieldSearch] = useState("");
   const [drag, setDrag] = useState(-1);
@@ -66,7 +76,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
   const setList = componentMode ? setComponents : setSchemas;
   const schema = list.find((item) => item.api === selected);
   const count = (target: Schema) =>
-    entries.filter((entry) => entry.type === target.name).length;
+    entries.filter((entry) => entry.type === target.id).length;
 
   const previewForm = useForm<EntryFormValues>({
     defaultValues: {},
@@ -302,7 +312,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                       {componentMode ? `${item.fields.length} types` : count(item)}
                     </TableCell>
                     <TableCell className="px-5 text-xs text-subtle">
-                      Oct 20, 2025
+                      {formatDate(item.updatedAt)}
                     </TableCell>
                     <TableCell className="pe-3">
                       <button
@@ -396,7 +406,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                 <div className="space-y-3">
                   {schema.fields.map((item, index) => (
                     <div
-                      key={`${item.name}-${index}`}
+                      key={`${item.key}-${index}`}
                       draggable
                       onDragStart={() => setDrag(index)}
                       onDragOver={(event) => event.preventDefault()}
@@ -429,7 +439,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                           )}
                         </span>
                         <span className="mt-1 block font-mono text-xs text-subtle">
-                          {item.name.toLowerCase().replace(/ /g, "_")}
+                          {item.key}
                         </span>
                       </button>
                       {item.localized && (
@@ -666,7 +676,9 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                 });
                 return;
               }
+              const now = new Date().toISOString();
               const next: Schema = {
+                id: createId(),
                 name: values.name,
                 api: values.api,
                 kind: componentMode ? "Component" : kind,
@@ -674,6 +686,8 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                 fields: [],
                 description: values.description,
                 icon: componentMode ? "components" : "box",
+                createdAt: now,
+                updatedAt: now,
               };
               setList((current) => [...current, next]);
               setSelected(values.api);
@@ -775,7 +789,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                     className="flex min-h-20 items-center gap-3 rounded-lg border border-line p-3 text-start hover:border-violet-400 hover:bg-brand-soft"
                     onClick={() => {
                       if (!isFieldType(type)) return;
-                      setField({ name: "", type });
+                      setField({ key: "", name: "", type });
                       setFieldIndex(-1);
                       setOptions({ required: false, localized: false });
                       fieldForm.reset({ name: "", help: "" });
@@ -815,6 +829,11 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
             onSubmit={fieldForm.handleSubmit((values) => {
               if (!schema) return;
               const nextField: FieldDef = {
+                ...field,
+                key:
+                  fieldIndex >= 0 && field.key
+                    ? field.key
+                    : uniqueFieldKey(schema.fields, values.name),
                 name: values.name,
                 type: field.type,
                 help: values.help || undefined,
@@ -849,9 +868,10 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                 id="field-internal"
                 readOnly
                 className="font-mono"
-                value={(fieldForm.watch("name") || "")
-                  .toLowerCase()
-                  .replace(/ /g, "_")}
+                value={
+                  field.key ||
+                  fieldKeyFromLabel(fieldForm.watch("name") || "")
+                }
               />
             </FormField>
             <FormField
@@ -865,9 +885,18 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
             {field.type === "Relation" && (
               <>
                 <FormField label="Target content type" htmlFor="field-target">
-                  <SelectField id="field-target">
+                  <SelectField
+                    id="field-target"
+                    value={field.target ?? ""}
+                    onChange={(event) =>
+                      setField({ ...field, target: event.target.value })
+                    }
+                  >
+                    <option value="">Select a content type</option>
                     {schemas.map((item) => (
-                      <option key={item.api}>{item.name}</option>
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
                     ))}
                   </SelectField>
                 </FormField>
@@ -895,22 +924,41 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
             {["Component", "Dynamic Zone"].includes(field.type) && (
               <FormField label="Allowed components">
                 <div className="space-y-2">
-                  {components.map((component) => (
-                    <label
-                      className="flex gap-2 text-sm"
-                      key={component.api}
-                    >
-                      <input
-                        type={
-                          field.type === "Component" ? "radio" : "checkbox"
-                        }
-                        name="component"
-                        defaultChecked
-                        className="accent-violet-600"
-                      />
-                      {component.name}
-                    </label>
-                  ))}
+                  {components.map((component) => {
+                    const checked =
+                      field.type === "Component"
+                        ? field.component === component.id
+                        : field.components?.includes(component.id) === true;
+                    return (
+                      <label
+                        className="flex gap-2 text-sm"
+                        key={component.id}
+                      >
+                        <input
+                          type={
+                            field.type === "Component" ? "radio" : "checkbox"
+                          }
+                          name="component"
+                          checked={checked}
+                          onChange={(event) => {
+                            if (field.type === "Component") {
+                              setField({ ...field, component: component.id });
+                              return;
+                            }
+                            const current = field.components ?? [];
+                            setField({
+                              ...field,
+                              components: event.target.checked
+                                ? [...current, component.id]
+                                : current.filter((id) => id !== component.id),
+                            });
+                          }}
+                          className="accent-violet-600"
+                        />
+                        {component.name}
+                      </label>
+                    );
+                  })}
                 </div>
               </FormField>
             )}

@@ -12,7 +12,7 @@ const assetRefSchema = z.object({
 });
 
 const entryRefSchema = z.object({
-  id: z.number().nullable(),
+  id: z.string().nullable(),
   label: z.string(),
   type: z.string().optional(),
 });
@@ -132,8 +132,8 @@ export type EntryFormValues = Record<string, unknown>;
 export function buildContentSchema(schema: Schema) {
   const shape: Record<string, z.ZodTypeAny> = {};
   for (const field of schema.fields) {
-    if (isInternalKey(field.name)) continue;
-    shape[field.name] = fieldSchema(field);
+    if (isInternalKey(field.key)) continue;
+    shape[field.key] = fieldSchema(field);
   }
   return z.looseObject(shape) as unknown as z.ZodType<ContentValues>;
 }

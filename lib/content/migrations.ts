@@ -3,6 +3,7 @@ import {
   SCHEMA_KINDS,
   type Asset,
   type AssetRef,
+  type BlockInstance,
   type ContentValues,
   type Entry,
   type EntryRef,
@@ -14,9 +15,11 @@ import {
   type WorkspaceConfig,
   type WorkspaceMigration,
   type WorkspaceSnapshot,
+  type WorkspaceUser,
 } from "@/types/content";
 import {
   coerceLegacyValue,
+  fieldKeyFromLabel,
   internalKeyFor,
   isFieldType,
   isInternalKey,
@@ -24,11 +27,14 @@ import {
   parseBlockArray,
   parseJsonValue,
   parseLegacyComponent,
+  uniqueFieldKey,
 } from "./values";
 
-export const WORKSPACE_VERSION = 2;
-export const WORKSPACE_STORAGE_KEY = "forma-workspace-v2";
-export const CORRUPT_BACKUP_KEY = "forma-workspace-v2-corrupt";
+export const WORKSPACE_VERSION = 3;
+export const WORKSPACE_STORAGE_KEY = "forma-workspace-v3";
+/** Previous snapshot key, read once and migrated into the current shape. */
+export const PREVIOUS_STORAGE_KEYS = ["forma-workspace-v2"] as const;
+export const CORRUPT_BACKUP_KEY = "forma-workspace-v3-corrupt";
 
 export const LEGACY_STORAGE_KEYS = {
   schemas: "forma-schemas",
@@ -52,13 +58,23 @@ export type LegacyWorkspace = {
 type LegacyLike = Record<string, unknown>;
 
 type LabelTarget = {
-  id: number;
+  id: string;
   type: string;
   title: string;
 };
 
+type SchemaLookup = {
+  byId: Map<string, Schema>;
+  byName: Map<string, string>;
+  byApi: Map<string, string>;
+};
+
+const seedTimestamp = "2025-10-20T14:00:00.000Z";
+
 const text = (value: unknown, fallback = ""): string =>
   typeof value === "string" ? value : fallback;
+
+const nowIso = () => new Date().toISOString();
 
 function cloneData<T>(value: T): T {
   if (typeof structuredClone === "function") {
@@ -67,21 +83,121 @@ function cloneData<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+function slugId(raw: string): string {
+  const value = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return value || "schema";
+}
+
+function uniqueId(base: string, taken: Set<string>): string {
+  if (!taken.has(base)) {
+    taken.add(base);
+    return base;
+  }
+  let suffix = 2;
+  while (taken.has(`${base}-${suffix}`)) suffix += 1;
+  const id = `${base}-${suffix}`;
+  taken.add(id);
+  return id;
+}
+
+/** Parses the display strings used by earlier prototypes into ISO dates. */
+function parseLegacyDate(raw: string): string | undefined {
+  const value = raw.trim();
+  if (!value) return undefined;
+  const lower = value.toLowerCase();
+  const now = Date.now();
+  if (["just now", "moments ago", "today"].includes(lower)) {
+    return new Date(now).toISOString();
+  }
+  if (lower === "yesterday") {
+    return new Date(now - 24 * 60 * 60 * 1000).toISOString();
+  }
+  const relative = lower.match(
+    /^(\d+)\s+(minute|hour|day)s?\s+ago$/,
+  );
+  if (relative) {
+    const amount = Number(relative[1]);
+    const unit = relative[2];
+    const factor =
+      unit === "minute" ? 60_000 : unit === "hour" ? 3_600_000 : 86_400_000;
+    return new Date(now - amount * factor).toISOString();
+  }
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? undefined : new Date(parsed).toISOString();
+}
+
+function isoOr(raw: unknown, fallback: string): string {
+  if (typeof raw === "string") {
+    const parsed = parseLegacyDate(raw);
+    if (parsed) return parsed;
+  }
+  return fallback;
+}
+
+function parseSizeBytes(raw: string): number {
+  const match = raw.trim().match(/^([\d.]+)\s*(B|KB|MB|GB)$/i);
+  if (!match) return 0;
+  const value = Number(match[1]);
+  const unit = match[2].toUpperCase();
+  const factor =
+    unit === "GB"
+      ? 1024 ** 3
+      : unit === "MB"
+        ? 1024 ** 2
+        : unit === "KB"
+          ? 1024
+          : 1;
+  return Math.round(value * factor);
+}
+
+function guessMimeType(name: string, kind: string): string {
+  const extension = name.split(".").pop()?.toLowerCase() ?? "";
+  const known: Record<string, string> = {
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    png: "image/png",
+    webp: "image/webp",
+    gif: "image/gif",
+    svg: "image/svg+xml",
+    pdf: "application/pdf",
+    mp4: "video/mp4",
+    mp3: "audio/mpeg",
+  };
+  if (known[extension]) return known[extension];
+  if (kind === "Document") return "application/pdf";
+  if (kind === "Video") return "video/mp4";
+  if (kind === "Audio") return "audio/mpeg";
+  return "application/octet-stream";
+}
+
+function isSchemaKind(value: string): value is SchemaKind {
+  return (SCHEMA_KINDS as readonly string[]).includes(value);
+}
+
+function isEntryStatus(value: string): value is EntryStatus {
+  return (ENTRY_STATUSES as readonly string[]).includes(value);
+}
+
 function titleFieldFor(fields: FieldDef[]): string | undefined {
   const textLike = ["Text", "UID", "Email", "URL"];
   const preferred =
     fields.find((field) => field.required && textLike.includes(field.type)) ??
     fields.find((field) => textLike.includes(field.type)) ??
     fields[0];
-  return preferred?.name;
+  return preferred?.key;
 }
 
-function normalizeLegacyField(raw: unknown, index: number): FieldDef {
+/** Normalizes a pre-v2 field record so it can share the v2 migration path. */
+function normalizeLegacyField(raw: unknown, index: number): LegacyLike {
   const record: LegacyLike = isRecord(raw) ? raw : {};
   const name = text(record.name) || `Field ${index + 1}`;
   const rawType = text(record.type, "Text");
   const known = isFieldType(rawType);
-  const field: FieldDef = {
+  const field: LegacyLike = {
     name,
     type: known ? rawType : "JSON",
   };
@@ -92,29 +208,319 @@ function normalizeLegacyField(raw: unknown, index: number): FieldDef {
   return field;
 }
 
-function normalizeLegacySchema(raw: unknown, index: number): Schema {
+/** Normalizes a pre-v2 schema record into the v2 migration input shape. */
+function normalizeLegacySchema(raw: unknown, index: number): LegacyLike {
   const record: LegacyLike = isRecord(raw) ? raw : {};
   const name = text(record.name) || `Content type ${index + 1}`;
   const rawKind = text(record.kind, "Collection Type");
-  const kind = (SCHEMA_KINDS as readonly string[]).includes(rawKind)
-    ? (rawKind as SchemaKind)
-    : "Collection Type";
   const fieldsSource = Array.isArray(record.fields) ? record.fields : [];
-  const fields = fieldsSource.map((field, position) =>
-    normalizeLegacyField(field, position),
-  );
-  const schema: Schema = {
+  const schema: LegacyLike = {
     name,
     api: text(record.api) || name.toLowerCase().replace(/\s+/g, "-"),
-    kind,
+    kind: isSchemaKind(rawKind) ? rawKind : "Collection Type",
     icon: text(record.icon, "file"),
     description: text(record.description),
-    version: 1,
-    fields,
+    fields: fieldsSource.map((field, position) =>
+      normalizeLegacyField(field, position),
+    ),
   };
-  schema.titleField = titleFieldFor(fields);
-  if (kind !== rawKind) schema.legacy = { kind: rawKind };
+  if (!isSchemaKind(rawKind)) schema.legacy = { kind: rawKind };
   return schema;
+}
+
+function resolveSchemaRef(
+  lookup: SchemaLookup,
+  value: string,
+): string | undefined {
+  if (!value) return undefined;
+  if (lookup.byId.has(value)) return value;
+  return lookup.byName.get(value) ?? lookup.byApi.get(value);
+}
+
+function migrateConfig(rawConfig: unknown, seed: WorkspaceConfig): WorkspaceConfig {
+  if (!isRecord(rawConfig) || !Array.isArray(rawConfig.roles)) {
+    return cloneData(seed);
+  }
+  const roles = rawConfig.roles
+    .filter(isRecord)
+    .map((role, index) => ({
+      id: text(role.id) || text(role.name) || `role-${index + 1}`,
+      name: text(role.name) || text(role.id) || `Role ${index + 1}`,
+      description: text(role.description) || undefined,
+    }));
+  if (!roles.length) return cloneData(seed);
+
+  const locales = Array.isArray(rawConfig.locales)
+    ? (rawConfig.locales as WorkspaceConfig["locales"])
+    : cloneData(seed.locales);
+  const menus = Array.isArray(rawConfig.menus)
+    ? (rawConfig.menus as WorkspaceConfig["menus"])
+    : cloneData(seed.menus);
+
+  const users: WorkspaceUser[] = Array.isArray(rawConfig.users)
+    ? rawConfig.users.filter(isRecord).map((user, index) => {
+        const createdAt = isoOr(user.createdAt, seedTimestamp);
+        return {
+          id: text(user.id) || `user-${index + 1}`,
+          name: text(user.name) || `User ${index + 1}`,
+          email: text(user.email),
+          roleId: text(user.roleId) || text(user.role) || roles[0].id,
+          active: user.active !== false,
+          createdAt,
+          updatedAt: isoOr(user.updatedAt, createdAt),
+          lastLoginAt:
+            typeof user.lastLoginAt === "string"
+              ? isoOr(user.lastLoginAt, createdAt)
+              : typeof user.lastLogin === "string"
+                ? parseLegacyDate(user.lastLogin)
+                : undefined,
+        };
+      })
+    : cloneData(seed.users);
+
+  const settings = isRecord(rawConfig.settings)
+    ? { ...cloneData(seed.settings), ...(rawConfig.settings as object) }
+    : cloneData(seed.settings);
+
+  return {
+    roles,
+    locales,
+    menus,
+    users,
+    settings,
+  } as WorkspaceConfig;
+}
+
+function migrateAssets(rawAssets: unknown, seed: Asset[]): Asset[] {
+  if (!Array.isArray(rawAssets)) return cloneData(seed);
+  return rawAssets.filter(isRecord).map((asset, index) => {
+    const name = text(asset.name) || `asset-${index + 1}`;
+    const type = text(asset.type, "Image") as Asset["type"];
+    const createdAt = isoOr(asset.createdAt, seedTimestamp);
+    return {
+      id: text(asset.id) || `asset-${index + 1}`,
+      name,
+      type,
+      sizeBytes:
+        typeof asset.sizeBytes === "number"
+          ? asset.sizeBytes
+          : parseSizeBytes(text(asset.size)),
+      mimeType: text(asset.mimeType) || guessMimeType(name, type),
+      color: text(asset.color, "#e9e6f4"),
+      art: text(asset.art, "shapes"),
+      alt: text(asset.alt),
+      createdAt,
+      updatedAt: isoOr(asset.updatedAt, createdAt),
+      url: typeof asset.url === "string" ? asset.url : undefined,
+    };
+  });
+}
+
+function remapRelationValue(
+  rawValue: unknown,
+  field: FieldDef,
+  lookup: SchemaLookup,
+  entryIds: Map<string, string>,
+): EntryRef | EntryRef[] | undefined {
+  const mapOne = (raw: unknown): EntryRef | null => {
+    if (!isRecord(raw)) return null;
+    const rawId = raw.id;
+    let id: string | null = null;
+    if (typeof rawId === "string") id = entryIds.get(rawId) ?? rawId;
+    else if (typeof rawId === "number") id = entryIds.get(String(rawId)) ?? null;
+    return {
+      id,
+      label: text(raw.label),
+      type: resolveSchemaRef(lookup, text(raw.type)) ?? field.target,
+    };
+  };
+
+  if (field.cardinality === "many" && Array.isArray(rawValue)) {
+    return rawValue
+      .map(mapOne)
+      .filter((ref): ref is EntryRef => ref !== null);
+  }
+  return mapOne(rawValue) ?? undefined;
+}
+
+function migrateEntryData(
+  entryId: string,
+  schema: Schema | undefined,
+  rawData: unknown,
+  options: {
+    resolveAsset: (raw: string) => AssetRef | undefined;
+    resolveRelation: (raw: string, field: FieldDef) => EntryRef;
+    lookup: SchemaLookup;
+    entryIds: Map<string, string>;
+  },
+): ContentValues {
+  const source: LegacyLike = isRecord(rawData) ? rawData : {};
+  const data: ContentValues = {};
+
+  for (const [key, value] of Object.entries(source)) {
+    if (isInternalKey(key)) data[key] = toContentValue(value);
+  }
+
+  const schemaFields = schema?.fields ?? [];
+  const knownNames = new Set(schemaFields.map((field) => field.name));
+
+  for (const field of schemaFields) {
+    if (isInternalKey(field.key)) continue;
+    const rawValue =
+      source[field.name] !== undefined ? source[field.name] : source[field.key];
+    if (rawValue === undefined || rawValue === null || rawValue === "") {
+      continue;
+    }
+
+    if (field.type === "Dynamic Zone") {
+      const blocks = parseBlockArray(rawValue, entryId);
+      if (blocks) {
+        data[field.key] = remapBlocks(blocks, options.lookup);
+      } else {
+        data[internalKeyFor(field.name)] = textValue(rawValue);
+      }
+      continue;
+    }
+
+    if (field.type === "Component") {
+      const component =
+        typeof rawValue === "string" ? parseLegacyComponent(rawValue) : rawValue;
+      if (isRecord(component)) {
+        data[field.key] = remapComponent(component, options.lookup);
+      } else {
+        data[internalKeyFor(field.name)] = textValue(rawValue);
+      }
+      continue;
+    }
+
+    if (field.type === "JSON") {
+      const parsed =
+        typeof rawValue === "string"
+          ? parseJsonValue(rawValue)
+          : toContentValue(rawValue);
+      if (parsed === undefined) data[internalKeyFor(field.name)] = textValue(rawValue);
+      else data[field.key] = parsed;
+      continue;
+    }
+
+    if (
+      field.type === "Relation" &&
+      (isRecord(rawValue) || Array.isArray(rawValue))
+    ) {
+      const relation = remapRelationValue(
+        rawValue,
+        field,
+        options.lookup,
+        options.entryIds,
+      );
+      if (relation !== undefined) data[field.key] = relation;
+      continue;
+    }
+
+    if (field.type === "Media" || field.type === "Multiple Media") {
+      if (isRecord(rawValue) || Array.isArray(rawValue)) {
+        data[field.key] = toContentValue(rawValue);
+        continue;
+      }
+    }
+
+    const coerced = coerceLegacyValue(field, textValue(rawValue), options);
+    if (coerced === undefined) {
+      data[internalKeyFor(field.name)] = textValue(rawValue);
+    } else {
+      data[field.key] = coerced;
+    }
+  }
+
+  for (const [key, value] of Object.entries(source)) {
+    if (isInternalKey(key) || knownNames.has(key)) continue;
+    data[key] = toContentValue(value);
+  }
+
+  return data;
+}
+
+function remapComponent(
+  value: LegacyLike,
+  lookup: SchemaLookup,
+): ContentValues {
+  const componentId =
+    resolveSchemaRef(lookup, text(value.component)) ?? text(value.component);
+  const schema = lookup.byId.get(componentId);
+  return {
+    component: componentId,
+    fields: remapFieldValues(
+      isRecord(value.fields) ? value.fields : {},
+      schema,
+      lookup,
+    ),
+  } as ContentValues;
+}
+
+function remapBlocks(
+  blocks: BlockInstance[],
+  lookup: SchemaLookup,
+): BlockInstance[] {
+  return blocks.map((block) => {
+    const componentId =
+      resolveSchemaRef(lookup, block.component) ?? block.component;
+    return {
+      id: block.id,
+      component: componentId,
+      fields: remapFieldValues(
+        block.fields,
+        lookup.byId.get(componentId),
+        lookup,
+      ),
+    };
+  });
+}
+
+/** Renames component field labels to stable keys without touching values. */
+function remapFieldValues(
+  rawFields: LegacyLike,
+  schema: Schema | undefined,
+  lookup: SchemaLookup,
+): ContentValues {
+  const data: ContentValues = {};
+  for (const [key, value] of Object.entries(rawFields)) {
+    if (isInternalKey(key)) {
+      data[key] = toContentValue(value);
+      continue;
+    }
+    const field =
+      schema?.fields.find((item) => item.name === key) ??
+      schema?.fields.find((item) => item.key === key);
+    const nextKey = field?.key ?? key;
+    if (field?.type === "Component" && isRecord(value)) {
+      data[nextKey] = remapComponent(value, lookup);
+    } else if (field?.type === "Dynamic Zone" && Array.isArray(value)) {
+      data[nextKey] = remapBlocks(value as BlockInstance[], lookup);
+    } else {
+      data[nextKey] = toContentValue(value);
+    }
+  }
+  return data;
+}
+
+function textValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined) return "";
+  return String(value);
+}
+
+function toContentValue(value: unknown): ContentValues[string] {
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    value === null
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) return value as unknown as ContentValues[string];
+  if (isRecord(value)) return value as ContentValues;
+  return String(value);
 }
 
 function buildAssetIndex(assets: Asset[]): Map<string, AssetRef> {
@@ -149,97 +555,16 @@ function buildLabelIndex(targets: LabelTarget[]) {
   };
 }
 
-function textValue(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (value === null || value === undefined) return "";
-  return String(value);
-}
-
-function toContentValue(value: unknown): ContentValues[string] {
-  if (
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    value === null
-  ) {
-    return value;
-  }
-  if (Array.isArray(value)) return value as unknown as ContentValues[string];
-  if (isRecord(value)) return value as ContentValues;
-  return String(value);
-}
-
-function migrateEntryData(
-  entryId: number,
-  schema: Schema | undefined,
-  rawData: unknown,
-  options: {
-    resolveAsset: (raw: string) => AssetRef | undefined;
-    resolveRelation: (raw: string, field: FieldDef) => EntryRef;
-  },
-): ContentValues {
-  const source: LegacyLike = isRecord(rawData) ? rawData : {};
-  const data: ContentValues = {};
-
-  for (const [key, value] of Object.entries(source)) {
-    if (isInternalKey(key)) data[key] = toContentValue(value);
-  }
-
-  const schemaFields = schema?.fields ?? [];
-  const knownNames = new Set(schemaFields.map((field) => field.name));
-
-  for (const field of schemaFields) {
-    if (isInternalKey(field.name)) continue;
-    const rawValue = source[field.name];
-    if (rawValue === undefined || rawValue === null || rawValue === "") {
-      continue;
-    }
-
-    if (field.type === "Dynamic Zone") {
-      const blocks = parseBlockArray(rawValue, entryId);
-      if (blocks) data[field.name] = blocks;
-      else data[internalKeyFor(field.name)] = textValue(rawValue);
-      continue;
-    }
-
-    if (field.type === "Component") {
-      const component =
-        typeof rawValue === "string" ? parseLegacyComponent(rawValue) : undefined;
-      if (component) data[field.name] = component;
-      else data[internalKeyFor(field.name)] = textValue(rawValue);
-      continue;
-    }
-
-    if (field.type === "JSON") {
-      const parsed =
-        typeof rawValue === "string"
-          ? parseJsonValue(rawValue)
-          : toContentValue(rawValue);
-      if (parsed === undefined) data[internalKeyFor(field.name)] = textValue(rawValue);
-      else data[field.name] = parsed;
-      continue;
-    }
-
-    const coerced = coerceLegacyValue(field, textValue(rawValue), options);
-    if (coerced === undefined) {
-      data[internalKeyFor(field.name)] = textValue(rawValue);
-    } else {
-      data[field.name] = coerced;
-    }
-  }
-
-  for (const [key, value] of Object.entries(source)) {
-    if (isInternalKey(key) || knownNames.has(key)) continue;
-    data[key] = toContentValue(value);
-  }
-
-  return data;
-}
-
-function coerceStatus(rawStatus: string): EntryStatus | undefined {
-  return (ENTRY_STATUSES as readonly string[]).includes(rawStatus)
-    ? (rawStatus as EntryStatus)
-    : undefined;
+function resolveAuthor(name: string, users: WorkspaceUser[]): string {
+  const match = users.find(
+    (user) => user.name.toLowerCase() === name.trim().toLowerCase(),
+  );
+  if (match) return match.id;
+  return (
+    users.find((user) => user.roleId === "Administrator")?.id ??
+    users[0]?.id ??
+    ""
+  );
 }
 
 /** Preferred first-render role: Administrator when the config defines it. */
@@ -260,127 +585,296 @@ export function createSeedSnapshot(seed: WorkspaceSeed): WorkspaceSnapshot {
   };
 }
 
-/**
- * Migrates the legacy `forma-schemas` / `forma-entries` / `forma-role`
- * payloads into a version 2 snapshot. Legacy keys are left untouched so the
- * previous state stays available as a rollback copy.
- */
-export function migrateLegacyWorkspace(
-  legacy: LegacyWorkspace,
-  seed: WorkspaceSeed,
-): WorkspaceSnapshot {
-  const schemasSource = Array.isArray(legacy.schemas) ? legacy.schemas : null;
-  const entriesSource = Array.isArray(legacy.entries) ? legacy.entries : null;
+type MigrationInput = {
+  version?: unknown;
+  schemas?: unknown;
+  entries?: unknown;
+  assets?: unknown;
+  config?: unknown;
+  role?: unknown;
+  migrations?: unknown;
+};
 
-  const schemas = schemasSource
-    ? schemasSource.map((schema, index) => normalizeLegacySchema(schema, index))
-    : cloneData(seed.schemas);
-  const assets = cloneData(seed.assets);
+/**
+ * Migrates a version 2 payload (display-name keys, numeric entry ids, display
+ * timestamps) into the stable-key/stable-id version 3 shape. Values are
+ * renamed, never dropped: anything that cannot be mapped is preserved under
+ * its original key.
+ */
+function migrateV2Workspace(
+  raw: MigrationInput,
+  seed: WorkspaceSeed,
+  note: string,
+): WorkspaceSnapshot {
+  const rawSchemas = Array.isArray(raw.schemas) ? raw.schemas : [];
+  const usedSchemaIds = new Set<string>();
+  const byName = new Map<string, string>();
+  const byApi = new Map<string, string>();
+
+  const schemas: Schema[] = rawSchemas.map((item, index) => {
+    const record: LegacyLike = isRecord(item) ? item : {};
+    const name = text(record.name) || `Content type ${index + 1}`;
+    const api = text(record.api) || name.toLowerCase().replace(/\s+/g, "-");
+    const id = uniqueId(slugId(api || name), usedSchemaIds);
+    const rawKind = text(record.kind, "Collection Type");
+    const kind = isSchemaKind(rawKind) ? rawKind : "Collection Type";
+
+    const rawFields = Array.isArray(record.fields) ? record.fields : [];
+    const fields: FieldDef[] = [];
+    for (const [position, rawField] of rawFields.entries()) {
+      const field: LegacyLike = isRecord(rawField) ? rawField : {};
+      const label = text(field.name) || `Field ${position + 1}`;
+      const existingKey = text(field.key);
+      const key =
+        existingKey && !fields.some((item) => item.key === existingKey)
+          ? existingKey
+          : uniqueFieldKey(fields, existingKey || label);
+      const rawType = text(field.type, "Text");
+      const known = isFieldType(rawType);
+      const next: FieldDef = {
+        key: fieldKeyFromLabel(key),
+        name: label,
+        type: known ? rawType : "JSON",
+      };
+      if (field.required === true) next.required = true;
+      if (field.localized === true) next.localized = true;
+      if (typeof field.help === "string" && field.help) next.help = field.help;
+      if (Array.isArray(field.options)) {
+        next.options = field.options.filter(
+          (option): option is string => typeof option === "string",
+        );
+      }
+      if (typeof field.target === "string" && field.target) {
+        next.target = field.target;
+      }
+      if (field.cardinality === "one" || field.cardinality === "many") {
+        next.cardinality = field.cardinality;
+      }
+      for (const numeric of ["min", "max", "minLength", "maxLength", "precision"] as const) {
+        if (typeof field[numeric] === "number") next[numeric] = field[numeric];
+      }
+      if (field.multiple === true) next.multiple = true;
+      if (typeof field.component === "string" && field.component) {
+        next.component = field.component;
+      }
+      if (Array.isArray(field.components)) {
+        next.components = field.components.filter(
+          (component): component is string => typeof component === "string",
+        );
+      }
+      if (Array.isArray(field.mediaTypes)) {
+        next.mediaTypes = field.mediaTypes as FieldDef["mediaTypes"];
+      }
+      if (isRecord(field.legacy)) next.legacy = field.legacy as Record<string, string>;
+      if (!known) next.legacy = { ...(next.legacy ?? {}), type: rawType };
+      fields.push(next);
+    }
+
+    const createdAt = isoOr(record.createdAt, seedTimestamp);
+    const schema: Schema = {
+      id,
+      name,
+      api,
+      kind,
+      icon: text(record.icon, "file"),
+      description: text(record.description),
+      version:
+        typeof record.version === "number" && record.version > 0
+          ? record.version
+          : 1,
+      fields,
+      createdAt,
+      updatedAt: isoOr(record.updatedAt, createdAt),
+    };
+    const rawTitleField = text(record.titleField);
+    schema.titleField =
+      fields.find((field) => field.name === rawTitleField)?.key ??
+      fields.find((field) => field.key === rawTitleField)?.key ??
+      titleFieldFor(fields);
+    if (isRecord(record.legacy)) schema.legacy = record.legacy as Record<string, string>;
+    if (kind !== rawKind) {
+      schema.legacy = { ...(schema.legacy ?? {}), kind: rawKind };
+    }
+
+    byName.set(name, id);
+    byApi.set(api, id);
+    return schema;
+  });
+
+  if (!schemas.length) {
+    return createSeedSnapshot(seed);
+  }
+
+  const lookup: SchemaLookup = {
+    byId: new Map(schemas.map((schema) => [schema.id, schema])),
+    byName,
+    byApi,
+  };
+
+  // Resolve relation/component references from display names to schema ids.
+  for (const schema of schemas) {
+    for (const field of schema.fields) {
+      if (field.target) {
+        field.target = resolveSchemaRef(lookup, field.target) ?? field.target;
+      }
+      if (field.component) {
+        field.component =
+          resolveSchemaRef(lookup, field.component) ?? field.component;
+      }
+      if (field.components) {
+        field.components = field.components.map(
+          (component) => resolveSchemaRef(lookup, component) ?? component,
+        );
+      }
+    }
+  }
+
+  const config = migrateConfig(raw.config, seed.config);
+  const assets = migrateAssets(raw.assets, seed.assets);
   const assetIndex = buildAssetIndex(assets);
 
-  const rawEntries = (entriesSource ?? []) as unknown[];
-  const targets: LabelTarget[] = [];
+  const rawEntries = Array.isArray(raw.entries) ? raw.entries : [];
+  const usedEntryIds = new Set<string>();
+  const idMap = new Map<string, string>();
   const baseEntries: Array<{
-    id: number;
+    id: string;
+    oldId: string;
     type: string;
     title: string;
     status: EntryStatus;
-    author: string;
+    authorId: string;
     locale: string;
-    updated: string;
+    createdAt: string;
+    updatedAt: string;
     rawData: unknown;
   }> = [];
-  const usedIds = new Set<number>();
-  let nextId = 1;
+  const targets: LabelTarget[] = [];
 
-  for (const raw of rawEntries) {
-    const record: LegacyLike = isRecord(raw) ? raw : {};
-    let id =
-      typeof record.id === "number" && Number.isFinite(record.id)
-        ? record.id
-        : nextId;
-    while (usedIds.has(id)) id += 1;
-    usedIds.add(id);
-    nextId = Math.max(nextId, id + 1);
+  rawEntries.forEach((rawEntry, index) => {
+    const record: LegacyLike = isRecord(rawEntry) ? rawEntry : {};
+    const oldId =
+      typeof record.id === "string" || typeof record.id === "number"
+        ? String(record.id)
+        : `entry-${index + 1}`;
+    let id = typeof record.id === "string" ? record.id : `entry-${oldId}`;
+    if (usedEntryIds.has(id)) id = `${id}-${index + 1}`;
+    usedEntryIds.add(id);
+    idMap.set(oldId, id);
 
-    const type = text(record.type, "Articles");
+    const rawType = text(record.type);
+    const type =
+      resolveSchemaRef(lookup, rawType) ?? schemas[0].id;
     const title =
       text(record.title) ||
-      (typeof record.id === "number" ? String(record.id) : "");
+      (typeof record.id === "number" ? String(record.id) : "Untitled");
+    const createdAt = isoOr(record.createdAt, nowIso());
+    const sourceData = isRecord(record.data) ? record.data : {};
+    const sourceStatus =
+      text(record.status) || text(sourceData.status);
     baseEntries.push({
       id,
+      oldId,
       type,
       title,
-      status: "Draft",
-      author: text(record.author, "Unknown"),
+      status: isEntryStatus(sourceStatus) ? sourceStatus : "Draft",
+      authorId: resolveAuthor(text(record.author), config.users),
       locale: text(record.locale, "en"),
-      updated: text(record.updated),
+      createdAt,
+      updatedAt: isoOr(
+        record.updatedAt,
+        parseLegacyDate(text(record.updated)) ?? nowIso(),
+      ),
       rawData: record.data,
     });
     targets.push({ id, type, title });
-  }
+  });
 
   const resolveRelation = buildLabelIndex(targets);
-  const schemasByName = new Map(schemas.map((schema) => [schema.name, schema]));
 
   const entries: Entry[] = baseEntries.map((base) => {
-    const sourceRecord: LegacyLike = isRecord(base.rawData)
-      ? base.rawData
-      : {};
-    const sourceStatus = text(sourceRecord.status);
-    const status = coerceStatus(sourceStatus);
-    const data = migrateEntryData(
-      base.id,
-      schemasByName.get(base.type),
-      base.rawData,
-      {
-        resolveAsset: (raw) => assetIndex.get(raw.trim().toLowerCase()),
-        resolveRelation,
-      },
-    );
-    if (!status && sourceStatus) {
-      data[internalKeyFor("status")] = sourceStatus;
+    const sourceRecord: LegacyLike = isRecord(base.rawData) ? base.rawData : {};
+    const schema = lookup.byId.get(base.type);
+    const data = migrateEntryData(base.id, schema, base.rawData, {
+      resolveAsset: (raw) => assetIndex.get(raw.trim().toLowerCase()),
+      resolveRelation,
+      lookup,
+      entryIds: idMap,
+    });
+    const rawStatus = text(sourceRecord.status);
+    if (rawStatus && !isEntryStatus(rawStatus)) {
+      data[internalKeyFor("status")] = rawStatus;
     }
     return {
       id: base.id,
       type: base.type,
       title: base.title,
-      status: status ?? "Draft",
-      author: base.author,
+      status: base.status,
+      authorId: base.authorId,
       locale: base.locale,
-      updated: base.updated,
+      createdAt: base.createdAt,
+      updatedAt: base.updatedAt,
       data,
     };
   });
 
-  const legacyRole = text(legacy.role);
-  const role: RoleId = seed.config.roles.some((item) => item.id === legacyRole)
+  const legacyRole = text(raw.role);
+  const role: RoleId = config.roles.some((item) => item.id === legacyRole)
     ? legacyRole
-    : defaultRoleId(seed.config.roles);
+    : defaultRoleId(config.roles);
 
-  const migrations: WorkspaceMigration[] = [
-    {
-      version: WORKSPACE_VERSION,
-      appliedAt: new Date().toISOString(),
-      note: "Migrated from forma-schemas / forma-entries / forma-role",
-    },
-  ];
+  const previousMigrations = Array.isArray(raw.migrations)
+    ? (raw.migrations as WorkspaceMigration[])
+    : [];
 
   return {
     version: WORKSPACE_VERSION,
     schemas,
     entries,
     assets,
-    config: cloneData(seed.config),
+    config,
     role,
-    migrations,
+    migrations: [
+      ...previousMigrations,
+      {
+        version: WORKSPACE_VERSION,
+        appliedAt: nowIso(),
+        note,
+      },
+    ],
   };
 }
 
 /**
- * Restores a stored payload. Version 2 payloads are read as written (never
- * re-migrated, so ids stay stable); anything else is treated as a legacy
- * payload and migrated.
+ * Migrates the pre-v2 `forma-schemas` / `forma-entries` / `forma-role`
+ * payloads. Legacy keys are left untouched so the previous state stays
+ * available as a rollback copy.
+ */
+export function migrateLegacyWorkspace(
+  legacy: LegacyWorkspace,
+  seed: WorkspaceSeed,
+): WorkspaceSnapshot {
+  const schemas = Array.isArray(legacy.schemas)
+    ? legacy.schemas.map((schema, index) => normalizeLegacySchema(schema, index))
+    : cloneData(seed.schemas);
+  const migrated = migrateV2Workspace(
+    {
+      version: 2,
+      schemas,
+      entries: Array.isArray(legacy.entries) ? legacy.entries : [],
+      assets: cloneData(seed.assets),
+      config: cloneData(seed.config),
+      role: legacy.role,
+    },
+    seed,
+    "Migrated from forma-schemas / forma-entries / forma-role",
+  );
+  return migrated;
+}
+
+/**
+ * Restores a stored payload. Version 3 payloads are read as written (never
+ * re-migrated, so ids stay stable); version 2 payloads and legacy collections
+ * are migrated.
  */
 export function restoreSnapshot(
   raw: unknown,
@@ -395,13 +889,18 @@ export function restoreSnapshot(
       throw new Error("Workspace payload is missing collections");
     }
     const schemas = raw.schemas.filter(
-      (item): item is Schema => isRecord(item) && typeof item.name === "string",
+      (item): item is Schema =>
+        isRecord(item) &&
+        typeof item.id === "string" &&
+        typeof item.name === "string" &&
+        Array.isArray(item.fields),
     );
     if (!schemas.length) {
       throw new Error("Workspace payload has no content types");
     }
     const entries = raw.entries.filter(
-      (item): item is Entry => isRecord(item) && typeof item.id === "number",
+      (item): item is Entry =>
+        isRecord(item) && typeof item.id === "string",
     );
 
     // The config drives the role gate, so an unusable one falls back to seed.
@@ -426,6 +925,17 @@ export function restoreSnapshot(
         : [],
     };
     return { snapshot, migrated: false };
+  }
+
+  if (raw.version === 2) {
+    return {
+      snapshot: migrateV2Workspace(
+        raw as MigrationInput,
+        seed,
+        "Migrated workspace snapshot from version 2",
+      ),
+      migrated: true,
+    };
   }
 
   return { snapshot: migrateLegacyWorkspace(raw, seed), migrated: true };

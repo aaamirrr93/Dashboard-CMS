@@ -70,7 +70,7 @@ lib/
   content/
     repository.ts            backend-agnostic ContentRepository contract
     local-storage-repository.ts  the only module that touches localStorage
-    migrations.ts            versioned snapshot creation, legacy migration, recovery
+    migrations.ts            versioned snapshot creation, v2/legacy migration, recovery
     values.ts                content value helpers (coercion, formatting, block ids)
     index.ts                 repository singleton factory
   utils.ts
@@ -91,15 +91,22 @@ implementation today is `createLocalStorageRepository`, and it is the only
 module that touches `localStorage`; swapping in an HTTP client is a single-module
 change and the views do not move.
 
-Workspace content persists under `forma-workspace-v2` as one versioned snapshot
-(schemas, entries, assets, config, preview role and migration records). The
-legacy prototype keys (`forma-schemas`, `forma-entries`, `forma-role`) are read
-once and migrated: strings, lists, numbers, booleans, media names and relations
-are coerced into their typed values, anything unresolvable is preserved under
-internal `__legacy*` keys, block instances receive stable ids, and a migration
-record is appended. Legacy keys are never rewritten. An unreadable v2 payload is
-copied to `forma-workspace-v2-corrupt`, and the workspace is rebuilt from the
-legacy keys, or from the seed when none are usable.
+Workspace content persists under `forma-workspace-v3` as one versioned snapshot
+(schemas, entries, assets, config, preview role and migration records). Fields
+carry stable machine keys (`entry.data` is keyed by them, never by a label),
+schemas and entries carry stable ids, and all timestamps are ISO strings.
+
+The `forma-workspace-v2` snapshot and the older prototype keys (`forma-schemas`,
+`forma-entries`, `forma-role`) are read once and migrated: display-name data
+keys become field keys, display-name schema references become schema ids,
+numeric entry ids become stable string ids, author names resolve to user ids,
+and display sizes/dates become bytes and ISO timestamps. Strings, lists,
+numbers, booleans, media names and relations are coerced into their typed
+values, anything unresolvable is preserved under internal `__legacy*` keys,
+block instances receive stable ids, and a migration record is appended. Previous
+keys are never rewritten. An unreadable payload is copied to
+`forma-workspace-v3-corrupt`, and the workspace is rebuilt from the legacy keys,
+or from the seed when none are usable.
 
 The store loads once on mount, keeps a module-level optimistic buffer so two
 synchronous saves compose, commits a collection only after the repository write

@@ -23,12 +23,14 @@ import type { EntryStatus } from "@/types/content";
 const timezones = ["UTC", "America/New_York", "Asia/Tehran"];
 
 export function ScheduledPublicationsView() {
-  const { entries, setEntries, notify } = useWorkspace();
+  const { entries, schemas, setEntries, notify } = useWorkspace();
   const [search, setSearch] = useState("");
   const [timezone, setTimezone] = useState("UTC");
   const [scheduledDate, setScheduledDate] = useState("2025-10-23T09:00");
   const [dialog, setDialog] = useState("");
-  const [selectedId, setSelectedId] = useState(0);
+  const [selectedId, setSelectedId] = useState("");
+  const schemaName = (schemaId: string) =>
+    schemas.find((schema) => schema.id === schemaId)?.name ?? schemaId;
 
   const rows = entries.filter(
     (entry) =>
@@ -41,7 +43,7 @@ export function ScheduledPublicationsView() {
     void setEntries((current) =>
       current.map((entry) =>
         entry.id === selectedId
-          ? { ...entry, status, updated: "Just now" }
+          ? { ...entry, status, updatedAt: new Date().toISOString() }
           : entry,
       ),
     );
@@ -125,7 +127,7 @@ export function ScheduledPublicationsView() {
                   >
                     {entry.title}
                     <span className="mt-1 block text-xs font-normal text-subtle">
-                      {entry.type} · Version 1 · {entry.locale}
+                      {schemaName(entry.type)} · Version 1 · {entry.locale}
                     </span>
                   </button>
                 </TableCell>
