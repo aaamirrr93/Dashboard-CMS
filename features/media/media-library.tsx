@@ -41,7 +41,7 @@ function MediaBody({
   onSelect?: (asset: Asset) => void;
   withHeader?: boolean;
 }) {
-  const { notify } = useWorkspace();
+  const { notify, can } = useWorkspace();
   const [assets, setAssets] = useState<Asset[]>(initialAssets);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All files");
@@ -91,6 +91,7 @@ function MediaBody({
           <Button
             variant="brand"
             size="app"
+            disabled={!can("media", "create")}
             onClick={() => inputRef.current?.click()}
           >
             <Icon name="upload" size={16} />

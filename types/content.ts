@@ -216,6 +216,10 @@ export type WorkspaceRole = {
   name: string;
   description?: string;
   permissions: RolePermissions;
+  /** Backend-managed roles cannot be renamed or removed. */
+  system?: boolean;
+  /** Number of users with this role, when the server reports it. */
+  userCount?: number;
 };
 
 export type LocaleDirection = "ltr" | "rtl";

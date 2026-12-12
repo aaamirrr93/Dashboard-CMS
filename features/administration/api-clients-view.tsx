@@ -35,7 +35,7 @@ function newTokenPrefix(): string {
 }
 
 export function ApiClientsView() {
-  const { apiClients, setApiClients, notify } = useWorkspace();
+  const { apiClients, setApiClients, notify, can } = useWorkspace();
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState("");
   const [detailId, setDetailId] = useState("");
@@ -72,6 +72,7 @@ export function ApiClientsView() {
         <Button
           variant="brand"
           size="app"
+          disabled={!can("api-management", "create")}
           onClick={() => setDialog("Create API client")}
         >
           <Icon name="plus" size={16} />
@@ -214,6 +215,7 @@ export function ApiClientsView() {
               <Button
                 variant="brand"
                 size="app"
+                disabled={!can("api-management", "update")}
                 onClick={() => {
                   const generated = `forma_demo_${createId().replace(/-/g, "")}`;
                   updateClient(detail.id, (client) => ({

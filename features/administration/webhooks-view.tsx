@@ -34,7 +34,7 @@ const events = [
 ];
 
 export function WebhooksView() {
-  const { webhooks, setWebhooks, notify } = useWorkspace();
+  const { webhooks, setWebhooks, notify, can } = useWorkspace();
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState("");
   const [detailId, setDetailId] = useState("");
@@ -95,6 +95,7 @@ export function WebhooksView() {
         <Button
           variant="brand"
           size="app"
+          disabled={!can("webhooks", "create")}
           onClick={() => {
             setSelectedEvents(["content.published"]);
             setDialog("Create webhook");

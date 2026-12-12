@@ -42,7 +42,8 @@ export function ContentEntryList({
   onCreate: (entry: Entry) => void;
   onOpen: (entry: Entry) => void;
 }) {
-  const { schemas, entries, setEntries, config, notify, role } = useWorkspace();
+  const { schemas, entries, setEntries, config, notify, role, can } =
+    useWorkspace();
   const [type, setType] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("All statuses");
@@ -103,7 +104,12 @@ export function ContentEntryList({
         eyebrow="Content"
         description="Your content, organized. Create, edit, and publish in one place."
       >
-        <Button variant="brand" size="app" onClick={create}>
+        <Button
+          variant="brand"
+          size="app"
+          disabled={!can("content", "create")}
+          onClick={create}
+        >
           <Icon name="plus" size={16} />
           Create entry
         </Button>

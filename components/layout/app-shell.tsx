@@ -51,7 +51,17 @@ function notificationLabel(entry: Entry): string {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const { role, setRole, config, unread, markAllRead, entries } = useWorkspace();
+  const {
+    role,
+    setRole,
+    config,
+    unread,
+    markAllRead,
+    entries,
+    mode,
+    sessionUser,
+    signOut,
+  } = useWorkspace();
   const now = useNow();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -139,8 +149,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             {popup === "profile" ? (
               <>
                 <div className="border-b border-line p-3">
-                  <strong className="text-sm">Alex Morgan</strong>
-                  <p className="text-sm text-subtle">alex@forma.workspace</p>
+                  <strong className="text-sm">
+                    {sessionUser?.name ?? "Alex Morgan"}
+                  </strong>
+                  <p className="text-sm text-subtle">
+                    {sessionUser?.email ?? "alex@forma.workspace"}
+                  </p>
                 </div>
                 {["My Profile", "Change Password", "Logout"].map((label) => (
                   <button
@@ -149,14 +163,23 @@ export function AppShell({ children }: { children: ReactNode }) {
                     className="flex min-h-11 w-full items-center rounded-md px-3 text-sm hover:bg-elevated"
                     onClick={() => {
                       setPopup("");
-                      if (label === "Logout") router.push("/sign-in");
-                      else setDialog(label);
+                      if (label === "Logout") {
+                        void signOut().finally(() => router.replace("/sign-in"));
+                      } else {
+                        setDialog(label);
+                      }
                     }}
                   >
                     {label}
                   </button>
                 ))}
-                <label className="block border-t border-line p-3 text-xs text-subtle">
+                <label
+                  className={
+                    mode === "local"
+                      ? "block border-t border-line p-3 text-xs text-subtle"
+                      : "hidden"
+                  }
+                >
                   Preview permissions as
                   <select
                     aria-label="Preview role"

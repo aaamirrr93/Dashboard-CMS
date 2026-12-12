@@ -20,34 +20,34 @@ const quickActions = [
     subtitle: "Start with a content type",
     icon: "file",
     href: "/content",
-    adminOnly: false,
+    permission: { module: "content", action: "create" } as const,
   },
   {
     title: "Upload media",
     subtitle: "Add images, videos, and files",
     icon: "upload",
     href: "/media",
-    adminOnly: false,
+    permission: { module: "media", action: "create" } as const,
   },
   {
     title: "Create content type",
     subtitle: "Define your content structure",
     icon: "box",
     href: "/content-types",
-    adminOnly: true,
+    permission: { module: "content-types", action: "create" } as const,
   },
   {
     title: "Create a page",
     subtitle: "Build with reusable blocks",
     icon: "layout",
     href: "/page-builder",
-    adminOnly: false,
+    permission: { module: "pages", action: "create" } as const,
   },
 ];
 
 export function DashboardView() {
   const router = useRouter();
-  const { entries, schemas, isAdmin, config } = useWorkspace();
+  const { entries, schemas, can, config } = useWorkspace();
   const [period, setPeriod] = useState("Last 7 days");
   const [tab, setTab] = useState("All content");
   const now = useNow();
@@ -210,7 +210,9 @@ export function DashboardView() {
         <h2 className="mb-3 text-sm font-semibold">Quick actions</h2>
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           {quickActions
-            .filter((action) => isAdmin || !action.adminOnly)
+            .filter((action) =>
+              can(action.permission.module, action.permission.action),
+            )
             .map((action) => (
               <button
                 key={action.title}

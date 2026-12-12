@@ -3,6 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { isHttpBackend } from "@/lib/backend-mode";
+import { signInSession } from "@/lib/auth-store";
+import { ApiError } from "@/lib/api/client";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -20,11 +23,28 @@ type SignInValues = z.infer<typeof signInSchema>;
 type ForgotValues = z.infer<typeof forgotPasswordSchema>;
 type ResetValues = z.infer<typeof resetPasswordSchema>;
 
+function signInMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return error instanceof Error && error.message
+      ? error.message
+      : "Sign in failed. Try again.";
+  }
+  if (error.code === "INVALID_CREDENTIALS") {
+    return "Invalid email or password.";
+  }
+  if (error.code === "ACCOUNT_TEMPORARILY_LOCKED") {
+    return error.message;
+  }
+  return error.report;
+}
+
 const copy: Record<Mode, { title: string; description: string; action: string }> =
   {
     "Sign in": {
       title: "Sign in",
-      description: "Your content, beautifully connected. Local prototype only.",
+      description: isHttpBackend()
+        ? "Sign in to your workspace to manage content."
+        : "Your content, beautifully connected. Local prototype only.",
       action: "Sign in to workspace",
     },
     "Forgot password": {
@@ -43,9 +63,12 @@ const copy: Record<Mode, { title: string; description: string; action: string }>
 
 export function SignInView() {
   const router = useRouter();
+  const http = isHttpBackend();
   const [mode, setMode] = useState<Mode>("Sign in");
   const [notice, setNotice] = useState("");
   const [signedIn, setSignedIn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   const signIn = useForm<SignInValues>({
     resolver: zodResolver(signInSchema),
@@ -93,8 +116,34 @@ export function SignInView() {
         {mode === "Sign in" && (
           <form
             className="space-y-5"
-            onSubmit={signIn.handleSubmit(() => router.push("/"))}
+            onSubmit={signIn.handleSubmit(async (values) => {
+              if (!http) {
+                router.push("/");
+                return;
+              }
+              setBusy(true);
+              setError("");
+              try {
+                await signInSession({
+                  email: values.email,
+                  password: values.password,
+                });
+                router.replace("/");
+              } catch (submitError) {
+                setError(signInMessage(submitError));
+              } finally {
+                setBusy(false);
+              }
+            })}
           >
+            {error && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200"
+              >
+                {error}
+              </div>
+            )}
             <FormField
               label="Email address"
               htmlFor="signin-email"
@@ -123,8 +172,14 @@ export function SignInView() {
                 {...signIn.register("password")}
               />
             </FormField>
-            <Button type="submit" variant="brand" size="app" className="w-full">
-              {copy[mode].action}
+            <Button
+              type="submit"
+              variant="brand"
+              size="app"
+              className="w-full"
+              disabled={busy}
+            >
+              {busy ? "Signing in…" : copy[mode].action}
             </Button>
           </form>
         )}
@@ -195,6 +250,7 @@ export function SignInView() {
 
         <button
           type="button"
+          hidden={http && mode === "Sign in"}
           className="mt-5 min-h-11 text-sm text-violet-700 dark:text-violet-300"
           onClick={() =>
             setMode(mode === "Sign in" ? "Forgot password" : mode === "Forgot password" ? "Reset password" : "Sign in")

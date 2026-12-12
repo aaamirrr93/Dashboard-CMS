@@ -25,7 +25,7 @@ import { useNow } from "@/lib/use-now";
 import type { WorkspaceUser } from "@/types/content";
 
 export function UsersView() {
-  const { notify, config, setConfig } = useWorkspace();
+  const { notify, config, setConfig, can } = useWorkspace();
   const users = config.users;
   const roleNames = config.roles.map((role) => role.name);
   const roleName = (roleId: string) =>
@@ -53,6 +53,7 @@ export function UsersView() {
         <Button
           variant="brand"
           size="app"
+          disabled={!can("users", "create")}
           onClick={() => setDialog("Invite user")}
         >
           <Icon name="plus" size={16} />
@@ -183,6 +184,7 @@ export function UsersView() {
               <Button
                 variant="app"
                 size="app"
+                disabled={!can("users", "update")}
                 onClick={() => {
                   void setConfig((current) => ({
                     ...current,
@@ -201,6 +203,7 @@ export function UsersView() {
               <Button
                 variant="danger"
                 size="app"
+                disabled={!can("users", "manage")}
                 onClick={() =>
                   setDialog(
                     detail.active ? "Deactivate user" : "Activate user",

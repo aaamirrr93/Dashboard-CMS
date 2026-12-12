@@ -13,6 +13,8 @@ import {
   hasPermission,
   roleIdFromName,
 } from "@/lib/permissions";
+import { authErrorMessage } from "@/lib/auth-store";
+import { createRole, deleteRole, updateRole } from "@/lib/api/roles";
 import {
   PERMISSION_ACTIONS,
   PERMISSION_MODULES,
@@ -24,8 +26,9 @@ import {
 import { cn } from "@/lib/utils";
 
 export function RolesView() {
-  const { notify, config, setConfig } = useWorkspace();
+  const { notify, config, setConfig, mode, can, refreshRoles } = useWorkspace();
   const roles = config.roles;
+  const http = mode === "http";
   const [selectedRoleId, setSelectedRoleId] = useState(
     () => roles.find((item) => item.id === "editor")?.id ?? roles[0]?.id ?? "",
   );
@@ -37,7 +40,12 @@ export function RolesView() {
   const permissions =
     draft?.roleId === role?.id ? draft.permissions : role?.permissions;
   const [dialog, setDialog] = useState("");
-  const readOnly = role?.id === "super-admin";
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const readOnly = role?.id === "super-admin" || role?.system === true;
+  const canUpdate = can("roles", "update");
+  const canCreate = can("roles", "create");
+  const canDelete = can("roles", "delete");
   const candidateRoles =
     role && permissions
       ? roles.map((item) =>
@@ -45,13 +53,14 @@ export function RolesView() {
         )
       : roles;
   const wouldLockOut =
+    !http &&
     !!role &&
     !!permissions &&
     !readOnly &&
     !candidateRoles.some((item) => hasPermission(item, "roles", "manage"));
 
   function toggle(moduleName: PermissionModule, action: PermissionAction) {
-    if (!role || readOnly) return;
+    if (!role || readOnly || !canUpdate) return;
     const current = permissions ?? emptyPermissions();
     const granted = current[moduleName] ?? [];
     setDraft({
@@ -65,12 +74,31 @@ export function RolesView() {
     });
   }
 
-  function savePermissions() {
-    if (!role || !permissions || readOnly) return;
-    if (!candidateRoles.some((item) => hasPermission(item, "roles", "manage"))) {
-      notify(
+  async function savePermissions() {
+    if (!role || !permissions || readOnly || !canUpdate) return;
+    if (wouldLockOut) {
+      setError(
         "Save blocked: at least one role must keep Manage on Roles, otherwise nobody could administer the workspace.",
       );
+      return;
+    }
+    setError("");
+    if (http) {
+      setBusy(true);
+      try {
+        await updateRole(role.id, {
+          name: role.name,
+          description: role.description,
+          permissions,
+        });
+        await refreshRoles();
+        setDraft(null);
+        notify(`${role.name} permissions saved`);
+      } catch (saveError) {
+        setError(authErrorMessage(saveError));
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     void setConfig((current) => ({
@@ -83,6 +111,65 @@ export function RolesView() {
     notify(`${role.name} permissions saved`);
   }
 
+  function createNewRole(values: { name: string; description: string }) {
+    setError("");
+    if (http) {
+      void (async () => {
+        try {
+          const created = await createRole({
+            name: values.name,
+            description: values.description || undefined,
+            permissions: emptyPermissions(),
+          });
+          await refreshRoles();
+          setSelectedRoleId(created.id);
+          setDraft(null);
+          notify(`${values.name} created`);
+        } catch (createError) {
+          setError(authErrorMessage(createError));
+        }
+      })();
+      return;
+    }
+    const next: WorkspaceRole = {
+      id: roleIdFromName(values.name, roles.map((item) => item.id)),
+      name: values.name,
+      description: values.description || undefined,
+      permissions: emptyPermissions(),
+    };
+    void setConfig((current) => ({
+      ...current,
+      roles: [...current.roles, next],
+    }));
+    setSelectedRoleId(next.id);
+    setDraft(null);
+    notify(`${values.name} created`);
+  }
+
+  function removeRole() {
+    if (!role) return;
+    setError("");
+    if (http) {
+      void (async () => {
+        try {
+          await deleteRole(role.id);
+          await refreshRoles();
+          setSelectedRoleId("");
+          notify(`${role.name} deleted`);
+        } catch (deleteError) {
+          setError(authErrorMessage(deleteError));
+        }
+      })();
+      return;
+    }
+    void setConfig((current) => ({
+      ...current,
+      roles: current.roles.filter((item) => item.id !== role.id),
+    }));
+    setSelectedRoleId("");
+    notify(`${role.name} deleted`);
+  }
+
   return (
     <>
       <PageHeader
@@ -93,26 +180,47 @@ export function RolesView() {
         <Button
           variant="brand"
           size="app"
+          disabled={!canCreate}
           onClick={() => setDialog("Create role")}
         >
           <Icon name="plus" size={16} />
           Create role
         </Button>
         <Button
+          variant="danger"
+          size="app"
+          disabled={readOnly || !canDelete}
+          onClick={() => setDialog("Delete role")}
+        >
+          <Icon name="trash" size={16} />
+          Delete role
+        </Button>
+        <Button
           variant="app"
           size="app"
-          disabled={readOnly}
-          onClick={savePermissions}
+          disabled={readOnly || !canUpdate || busy}
+          onClick={() => void savePermissions()}
         >
           <Icon name="check" size={16} />
           Save permissions
         </Button>
       </PageHeader>
 
-      <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
-        Permission preview only. Production authorization must be enforced on
-        the server, not just through navigation visibility.
-      </div>
+      {!http && (
+        <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+          Permission preview only. Production authorization must be enforced on
+          the server, not just through navigation visibility.
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200"
+        >
+          {error}
+        </div>
+      )}
 
       {readOnly && (
         <div className="mb-5 rounded-lg border border-line bg-elevated p-4 text-sm">
@@ -133,6 +241,11 @@ export function RolesView() {
 
       <div className="grid gap-5 xl:grid-cols-[220px_1fr]">
         <div className="h-fit rounded-[10px] border border-line bg-surface p-3">
+          {roles.length === 0 && (
+            <p className="p-3 text-sm text-subtle">
+              {http ? "Loading roles from the server…" : "No roles yet."}
+            </p>
+          )}
           {roles.map((item) => (
             <button
               key={item.id}
@@ -140,6 +253,7 @@ export function RolesView() {
               onClick={() => {
                 setSelectedRoleId(item.id);
                 setDraft(null);
+                setError("");
               }}
               className={cn(
                 "min-h-14 w-full rounded-md px-3 text-start text-sm",
@@ -194,7 +308,7 @@ export function RolesView() {
                           type="checkbox"
                           aria-label={`${role?.name ?? "Role"} ${PERMISSION_ACTION_LABELS[action]} ${PERMISSION_MODULE_LABELS[moduleName]}`}
                           className="size-4 accent-violet-600"
-                          disabled={readOnly}
+                          disabled={readOnly || !canUpdate}
                           checked={
                             permissions?.[moduleName]?.includes(action) ?? false
                           }
@@ -231,24 +345,24 @@ export function RolesView() {
               placeholder: "Add a short description...",
             },
           ]}
-          onSubmit={(values) => {
-            const next: WorkspaceRole = {
-              id: roleIdFromName(
-                values.name,
-                roles.map((item) => item.id),
-              ),
-              name: values.name,
-              description: values.description || undefined,
-              permissions: emptyPermissions(),
-            };
-            void setConfig((current) => ({
-              ...current,
-              roles: [...current.roles, next],
-            }));
-            setSelectedRoleId(next.id);
-            setDraft(null);
-            notify(`${values.name} created`);
-          }}
+          onSubmit={(values) =>
+            createNewRole({
+              name: values.name ?? "",
+              description: values.description ?? "",
+            })
+          }
+        />
+      )}
+
+      {dialog === "Delete role" && role && (
+        <ConfirmDialog
+          title="Delete role"
+          open
+          onOpenChange={() => setDialog("")}
+          description={`Delete ${role.name}? This cannot be undone.`}
+          confirmLabel="Delete role"
+          danger
+          onSubmit={removeRole}
         />
       )}
     </>
