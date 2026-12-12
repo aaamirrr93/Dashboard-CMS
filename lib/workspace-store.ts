@@ -10,6 +10,14 @@ import type {
   Webhook,
   WorkspaceConfig,
 } from "@/types/content";
+import type {
+  CreateEntryInput,
+  CreateTranslationInput,
+  EntryAction,
+  EntryActionOptions,
+  PublishingQueueKind,
+  UpdateEntryInput,
+} from "@/lib/content/repository";
 
 export type WorkspaceState = {
   schemas: Schema[];
@@ -106,6 +114,9 @@ export function loadWorkspace(): Promise<void> {
       })
       .catch((error: unknown) => {
         reportError(messageFor(error));
+        // A failed load (for example before sign-in in HTTP mode) may be
+        // retried once the session is available.
+        loadPromise = null;
       });
   }
   return loadPromise;
@@ -237,4 +248,157 @@ export function setRole(role: RoleId): Promise<void> {
     const saved = await getContentRepository(workspaceSeed).saveRole(role);
     publish({ role: saved });
   });
+}
+
+/**
+ * Runs one repository write in queue order and returns its result. Failures
+ * are reported to the toast listeners and also rethrown, so a screen can show
+ * the backend code (for example `CONCURRENT_MODIFICATION`).
+ */
+function enqueueResource<T>(task: () => Promise<T>): Promise<T> {
+  const run = queue.then(task, task);
+  const settled = run.catch((error: unknown) => {
+    reportError(messageFor(error));
+    throw error;
+  });
+  queue = settled.then(
+    () => undefined,
+    () => undefined,
+  );
+  return settled;
+}
+
+function replaceEntry(next: Entry): void {
+  const current = entriesBuffer ?? state.entries;
+  entriesBuffer = current.some((entry) => entry.id === next.id)
+    ? current.map((entry) => (entry.id === next.id ? next : entry))
+    : [next, ...current];
+  publish({ entries: entriesBuffer });
+}
+
+/** Creates a per-resource schema at the backend or in local storage. */
+export function createSchema(schema: Schema): Promise<Schema> {
+  return enqueueResource(async () => {
+    const saved = await getContentRepository(workspaceSeed).createSchema(schema);
+    const next = [...(schemasBuffer ?? state.schemas), saved];
+    schemasBuffer = next;
+    publish({ schemas: next });
+    return saved;
+  });
+}
+
+/**
+ * Saves a schema. `fieldsOnly` uses `PUT /{uid}/fields`, which is the endpoint
+ * for a pure field-list change; otherwise metadata and fields are replaced.
+ */
+export function saveSchema(
+  schema: Schema,
+  fieldsOnly = false,
+): Promise<Schema> {
+  return enqueueResource(async () => {
+    const repository = getContentRepository(workspaceSeed);
+    const current = schemasBuffer ?? state.schemas;
+    const exists = current.some((item) => item.id === schema.id);
+    const saved = !exists
+      ? await repository.createSchema(schema)
+      : fieldsOnly
+        ? await repository.saveSchemaFields(schema)
+        : await repository.updateSchema(schema);
+    const next = exists
+      ? current.map((item) => (item.id === saved.id ? saved : item))
+      : [...current, saved];
+    schemasBuffer = next;
+    publish({ schemas: next });
+    return saved;
+  });
+}
+
+export function deleteSchema(schema: Schema): Promise<void> {
+  return enqueueResource(async () => {
+    await getContentRepository(workspaceSeed).deleteSchema(schema);
+    const next = (schemasBuffer ?? state.schemas).filter(
+      (item) => item.id !== schema.id,
+    );
+    schemasBuffer = next;
+    publish({ schemas: next });
+  });
+}
+
+export function createEntry(input: CreateEntryInput): Promise<Entry> {
+  return enqueueResource(async () => {
+    const created = await getContentRepository(workspaceSeed).createEntry(input);
+    replaceEntry(created);
+    return created;
+  });
+}
+
+export function updateEntry(
+  id: string,
+  input: UpdateEntryInput,
+): Promise<Entry> {
+  return enqueueResource(async () => {
+    const saved = await getContentRepository(workspaceSeed).updateEntry(id, input);
+    replaceEntry(saved);
+    return saved;
+  });
+}
+
+export function deleteEntry(id: string): Promise<void> {
+  return enqueueResource(async () => {
+    await getContentRepository(workspaceSeed).deleteEntry(id);
+    const next = (entriesBuffer ?? state.entries).filter(
+      (entry) => entry.id !== id,
+    );
+    entriesBuffer = next;
+    publish({ entries: next });
+  });
+}
+
+export function setEntryStatus(
+  id: string,
+  action: EntryAction,
+  options?: EntryActionOptions,
+): Promise<Entry> {
+  return enqueueResource(async () => {
+    const saved = await getContentRepository(workspaceSeed).setEntryStatus(
+      id,
+      action,
+      options,
+    );
+    replaceEntry(saved);
+    return saved;
+  });
+}
+
+/** Re-reads one entry, e.g. after a `CONCURRENT_MODIFICATION` conflict. */
+export function reloadEntry(id: string): Promise<Entry> {
+  return enqueueResource(async () => {
+    const fresh = await getContentRepository(workspaceSeed).getEntry(id);
+    replaceEntry(fresh);
+    return fresh;
+  });
+}
+
+export function listTranslations(id: string): Promise<Entry[]> {
+  return getContentRepository(workspaceSeed).listTranslations(id);
+}
+
+export function createTranslation(
+  id: string,
+  input: CreateTranslationInput,
+): Promise<Entry> {
+  return enqueueResource(async () => {
+    const created = await getContentRepository(workspaceSeed).createTranslation(
+      id,
+      input,
+    );
+    replaceEntry(created);
+    return created;
+  });
+}
+
+export function listPublishingQueue(
+  kind: PublishingQueueKind,
+): Promise<Entry[]> {
+  return getContentRepository(workspaceSeed).listPublishingQueue(kind);
 }

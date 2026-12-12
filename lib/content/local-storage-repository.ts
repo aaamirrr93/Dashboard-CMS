@@ -1,6 +1,8 @@
+import { ApiError } from "@/lib/api/client";
 import type {
   ApiClient,
   Entry,
+  EntryStatus,
   RoleId,
   Schema,
   Webhook,
@@ -18,7 +20,16 @@ import {
   type LegacyWorkspace,
   type WorkspaceSeed,
 } from "./migrations";
-import type { ContentRepository } from "./repository";
+import type {
+  ContentRepository,
+  CreateEntryInput,
+  CreateTranslationInput,
+  EntryAction,
+  EntryActionOptions,
+  PublishingQueueKind,
+  UpdateEntryInput,
+} from "./repository";
+import { createId } from "./values";
 
 /** The minimal slice of the Storage API the repository needs. */
 export type StorageLike = {
@@ -179,6 +190,85 @@ export function createLocalStorageRepository(
     return value;
   }
 
+  function requireEntry(snapshot: WorkspaceSnapshot, id: string): Entry {
+    const entry = snapshot.entries.find((item) => item.id === id);
+    if (!entry) {
+      throw new ApiError({
+        status: 404,
+        code: "ENTRY_NOT_FOUND",
+        message: "This entry no longer exists.",
+      });
+    }
+    return entry;
+  }
+
+  function invalidTransition(from: EntryStatus, action: EntryAction): never {
+    throw new ApiError({
+      status: 409,
+      code: "INVALID_STATUS_TRANSITION",
+      message: `Cannot ${action.toLowerCase()} an entry that is ${from}.`,
+    });
+  }
+
+  /** Applies one lifecycle action to a local entry, mirroring the backend rules. */
+  function nextStatus(
+    entry: Entry,
+    action: EntryAction,
+    options: EntryActionOptions,
+    now: string,
+  ): Partial<Entry> {
+    const publishable = ["Draft", "In Review", "Scheduled"].includes(
+      entry.status,
+    );
+    const republishable = publishable || entry.status === "Published";
+    switch (action) {
+      case "submit":
+        if (entry.status !== "Draft") invalidTransition(entry.status, action);
+        return { status: "In Review" };
+      case "approve":
+        if (entry.status !== "In Review") invalidTransition(entry.status, action);
+        return {
+          status: "Published",
+          publishedAt: now,
+          hasUnpublishedChanges: false,
+        };
+      case "reject":
+        if (entry.status !== "In Review") invalidTransition(entry.status, action);
+        return { status: "Draft" };
+      case "publish":
+        if (!republishable) invalidTransition(entry.status, action);
+        return {
+          status: "Published",
+          publishedAt: now,
+          scheduledAt: undefined,
+          hasUnpublishedChanges: false,
+        };
+      case "unpublish":
+        if (entry.status !== "Published") invalidTransition(entry.status, action);
+        return { status: "Draft", hasUnpublishedChanges: true };
+      case "archive":
+        return { status: "Archived", scheduledAt: undefined };
+      case "schedule": {
+        if (!publishable) invalidTransition(entry.status, action);
+        const scheduledAt = options.scheduledAt ?? "";
+        const time = Date.parse(scheduledAt);
+        if (!scheduledAt || Number.isNaN(time) || time <= Date.now()) {
+          throw new ApiError({
+            status: 422,
+            code: "VALIDATION_FAILED",
+            message: "Choose a publication time in the future.",
+          });
+        }
+        return { status: "Scheduled", scheduledAt };
+      }
+      case "cancelSchedule":
+        if (entry.status !== "Scheduled") invalidTransition(entry.status, action);
+        return { status: "Draft", scheduledAt: undefined };
+      default:
+        return invalidTransition(entry.status, action);
+    }
+  }
+
   return {
     async loadWorkspace(): Promise<WorkspaceSnapshot> {
       return load();
@@ -206,6 +296,227 @@ export function createLocalStorageRepository(
 
     async saveRole(role: RoleId): Promise<RoleId> {
       return save("role", role);
+    },
+
+    async createSchema(schema: Schema): Promise<Schema> {
+      const current = load();
+      const now = new Date().toISOString();
+      const saved: Schema = {
+        ...schema,
+        createdAt: schema.createdAt || now,
+        updatedAt: now,
+        version: schema.version || 1,
+      };
+      writeSnapshot({
+        ...current,
+        schemas: [...current.schemas.filter((item) => item.id !== saved.id), saved],
+      });
+      return saved;
+    },
+
+    async updateSchema(schema: Schema): Promise<Schema> {
+      const current = load();
+      const existing = current.schemas.find((item) => item.id === schema.id);
+      if (!existing) return this.createSchema(schema);
+      const saved: Schema = { ...existing, ...schema, updatedAt: new Date().toISOString() };
+      writeSnapshot({
+        ...current,
+        schemas: current.schemas.map((item) =>
+          item.id === saved.id ? saved : item,
+        ),
+      });
+      return saved;
+    },
+
+    async saveSchemaFields(schema: Schema): Promise<Schema> {
+      const current = load();
+      const existing = current.schemas.find((item) => item.id === schema.id);
+      if (!existing) return this.createSchema(schema);
+      const saved: Schema = {
+        ...existing,
+        fields: schema.fields,
+        titleField: schema.titleField,
+        updatedAt: new Date().toISOString(),
+      };
+      writeSnapshot({
+        ...current,
+        schemas: current.schemas.map((item) =>
+          item.id === saved.id ? saved : item,
+        ),
+      });
+      return saved;
+    },
+
+    async deleteSchema(schema: Schema): Promise<void> {
+      const current = load();
+      writeSnapshot({
+        ...current,
+        schemas: current.schemas.filter(
+          (item) => item.id !== schema.id && item.api !== schema.api,
+        ),
+      });
+    },
+
+    async listEntries(query): Promise<Entry[]> {
+      const current = load();
+      return query?.type
+        ? current.entries.filter((entry) => entry.type === query.type)
+        : current.entries;
+    },
+
+    async getEntry(id: string): Promise<Entry> {
+      return requireEntry(load(), id);
+    },
+
+    async createEntry(input: CreateEntryInput): Promise<Entry> {
+      const current = load();
+      const now = new Date().toISOString();
+      const schema = current.schemas.find((item) => item.id === input.type);
+      const slugKey = schema?.fields.find((field) => field.type === "UID")?.key;
+      const slug =
+        input.slug ??
+        (slugKey && typeof input.data[slugKey] === "string"
+          ? (input.data[slugKey] as string)
+          : undefined);
+      const entry: Entry = {
+        id: createId(),
+        type: input.type,
+        title: input.title ?? "Untitled",
+        status: "Draft",
+        authorId: input.authorId ?? current.config.users[0]?.id ?? "",
+        locale: input.locale,
+        createdAt: now,
+        updatedAt: now,
+        data: input.data,
+        version: 1,
+        translationGroupId: input.translationGroupId ?? createId(),
+        slug,
+        hasUnpublishedChanges: false,
+      };
+      writeSnapshot({ ...current, entries: [entry, ...current.entries] });
+      return entry;
+    },
+
+    async updateEntry(id: string, input: UpdateEntryInput): Promise<Entry> {
+      const current = load();
+      const entry = requireEntry(current, id);
+      if (input.version !== entry.version) {
+        throw new ApiError({
+          status: 409,
+          code: "CONCURRENT_MODIFICATION",
+          message:
+            "This entry changed since you opened it. Reload it and try again.",
+        });
+      }
+      const now = new Date().toISOString();
+      const saved: Entry = {
+        ...entry,
+        data: input.data,
+        title: input.title ?? entry.title,
+        updatedAt: now,
+        version: entry.version + 1,
+        hasUnpublishedChanges:
+          entry.status === "Published"
+            ? true
+            : entry.hasUnpublishedChanges,
+      };
+      writeSnapshot({
+        ...current,
+        entries: current.entries.map((item) => (item.id === id ? saved : item)),
+      });
+      return saved;
+    },
+
+    async deleteEntry(id: string): Promise<void> {
+      const current = load();
+      writeSnapshot({
+        ...current,
+        entries: current.entries.filter((entry) => entry.id !== id),
+      });
+    },
+
+    async setEntryStatus(
+      id: string,
+      action: EntryAction,
+      options: EntryActionOptions = {},
+    ): Promise<Entry> {
+      const current = load();
+      const entry = requireEntry(current, id);
+      const now = new Date().toISOString();
+      const saved: Entry = {
+        ...entry,
+        ...nextStatus(entry, action, options, now),
+        updatedAt: now,
+        version: entry.version + 1,
+      };
+      writeSnapshot({
+        ...current,
+        entries: current.entries.map((item) => (item.id === id ? saved : item)),
+      });
+      return saved;
+    },
+
+    async listTranslations(id: string): Promise<Entry[]> {
+      const current = load();
+      const entry = requireEntry(current, id);
+      return current.entries.filter(
+        (item) => item.translationGroupId === entry.translationGroupId,
+      );
+    },
+
+    async createTranslation(
+      id: string,
+      input: CreateTranslationInput,
+    ): Promise<Entry> {
+      const current = load();
+      const parent = requireEntry(current, id);
+      const exists = current.entries.some(
+        (item) =>
+          item.translationGroupId === parent.translationGroupId &&
+          item.locale === input.locale,
+      );
+      if (exists) {
+        throw new ApiError({
+          status: 409,
+          code: "CONFLICT",
+          message: `A ${input.locale} version already exists in this translation group.`,
+        });
+      }
+      const now = new Date().toISOString();
+      const created: Entry = {
+        id: createId(),
+        type: parent.type,
+        title: input.title ?? parent.title,
+        status: "Draft",
+        authorId: input.authorId ?? parent.authorId,
+        locale: input.locale,
+        createdAt: now,
+        updatedAt: now,
+        data: input.data,
+        version: 1,
+        translationGroupId: parent.translationGroupId,
+        slug: input.slug,
+        hasUnpublishedChanges: false,
+      };
+      writeSnapshot({
+        ...current,
+        entries: [created, ...current.entries],
+      });
+      return created;
+    },
+
+    async listPublishingQueue(kind: PublishingQueueKind): Promise<Entry[]> {
+      const current = load();
+      const status = kind === "review" ? "In Review" : "Scheduled";
+      return current.entries
+        .filter((entry) => entry.status === status)
+        .sort((a, b) =>
+          kind === "scheduled"
+            ? (a.scheduledAt ?? a.updatedAt).localeCompare(
+                b.scheduledAt ?? b.updatedAt,
+              )
+            : b.updatedAt.localeCompare(a.updatedAt),
+        );
     },
   };
 }

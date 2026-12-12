@@ -12,18 +12,37 @@ import {
   type SetStateAction,
 } from "react";
 import {
+  createEntry as storeCreateEntry,
+  createSchema as storeCreateSchema,
+  createTranslation as storeCreateTranslation,
+  deleteEntry as storeDeleteEntry,
+  deleteSchema as storeDeleteSchema,
   getServerSnapshot,
   getSnapshot,
+  listPublishingQueue as storeListPublishingQueue,
+  listTranslations as storeListTranslations,
   loadWorkspace,
+  reloadEntry as storeReloadEntry,
+  saveSchema as storeSaveSchema,
   setApiClients as storeSetApiClients,
   setConfig as storeSetConfig,
   setEntries as storeSetEntries,
+  setEntryStatus as storeSetEntryStatus,
   setRole as storeSetRole,
   onStoreError,
   setSchemas as storeSetSchemas,
   setWebhooks as storeSetWebhooks,
   subscribe,
+  updateEntry as storeUpdateEntry,
 } from "@/lib/workspace-store";
+import type {
+  CreateEntryInput,
+  CreateTranslationInput,
+  EntryAction,
+  EntryActionOptions,
+  PublishingQueueKind,
+  UpdateEntryInput,
+} from "@/lib/content/repository";
 import {
   getAuthServerSnapshot,
   getAuthSnapshot,
@@ -51,8 +70,26 @@ type WorkspaceContextValue = {
   mode: BackendMode;
   schemas: Schema[];
   setSchemas: (value: SetStateAction<Schema[]>) => Promise<void>;
+  createSchema: (schema: Schema) => Promise<Schema>;
+  saveSchema: (schema: Schema, fieldsOnly?: boolean) => Promise<Schema>;
+  deleteSchema: (schema: Schema) => Promise<void>;
   entries: Entry[];
   setEntries: (value: SetStateAction<Entry[]>) => Promise<void>;
+  createEntry: (input: CreateEntryInput) => Promise<Entry>;
+  updateEntry: (id: string, input: UpdateEntryInput) => Promise<Entry>;
+  deleteEntry: (id: string) => Promise<void>;
+  reloadEntry: (id: string) => Promise<Entry>;
+  setEntryStatus: (
+    id: string,
+    action: EntryAction,
+    options?: EntryActionOptions,
+  ) => Promise<Entry>;
+  listTranslations: (id: string) => Promise<Entry[]>;
+  createTranslation: (
+    id: string,
+    input: CreateTranslationInput,
+  ) => Promise<Entry>;
+  listPublishingQueue: (kind: PublishingQueueKind) => Promise<Entry[]>;
   apiClients: ApiClient[];
   setApiClients: (value: SetStateAction<ApiClient[]>) => Promise<void>;
   webhooks: Webhook[];
@@ -134,6 +171,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void loadWorkspace();
   }, []);
 
+  // The backend needs the session before it answers workspace reads. Retry
+  // once sign-in succeeds; local storage never waits for a session.
+  useEffect(() => {
+    if (http && auth.status === "authenticated") void loadWorkspace();
+  }, [http, auth.status]);
+
   useEffect(() => onStoreError(notify), [notify]);
 
   useEffect(() => {
@@ -147,8 +190,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       mode: BACKEND_MODE,
       schemas,
       setSchemas: storeSetSchemas,
+      createSchema: storeCreateSchema,
+      saveSchema: storeSaveSchema,
+      deleteSchema: storeDeleteSchema,
       entries,
       setEntries: storeSetEntries,
+      createEntry: storeCreateEntry,
+      updateEntry: storeUpdateEntry,
+      deleteEntry: storeDeleteEntry,
+      reloadEntry: storeReloadEntry,
+      setEntryStatus: storeSetEntryStatus,
+      listTranslations: storeListTranslations,
+      createTranslation: storeCreateTranslation,
+      listPublishingQueue: storeListPublishingQueue,
       apiClients,
       setApiClients: storeSetApiClients,
       webhooks,

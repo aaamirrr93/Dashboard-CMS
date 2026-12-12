@@ -270,3 +270,22 @@ export function toSchemaPayload(schema: Schema): SchemaPayload {
 export function toFieldsRequest(schema: Schema): { fields: FieldPayload[] } {
   return { fields: schema.fields.map(toFieldPayload) };
 }
+
+export type SchemaUpdatePayload = Omit<SchemaPayload, "uid" | "kind">;
+
+/**
+ * Body of `PUT /content-types/{uid}` and `PUT /components/{uid}`. The backend
+ * keeps `uid` and `kind` and rejects them here, so they are left out.
+ */
+export function toSchemaUpdatePayload(schema: Schema): SchemaUpdatePayload {
+  const payload: SchemaUpdatePayload = {
+    apiId: schema.api,
+    name: schema.name,
+    fields: schema.fields.map(toFieldPayload),
+  };
+  if (isFilled(schema.icon)) payload.icon = schema.icon;
+  if (isFilled(schema.description)) payload.description = schema.description.trim();
+  if (isFilled(schema.titleField)) payload.titleField = schema.titleField;
+  if (hasEntries(schema.legacy)) payload.legacy = { ...schema.legacy };
+  return payload;
+}

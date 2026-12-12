@@ -42,7 +42,7 @@ export function ContentEntryList({
   onCreate: (entry: Entry) => void;
   onOpen: (entry: Entry) => void;
 }) {
-  const { schemas, entries, setEntries, config, notify, role, can } =
+  const { schemas, entries, setEntryStatus, config, notify, role, can } =
     useWorkspace();
   const [type, setType] = useState("");
   const [search, setSearch] = useState("");
@@ -94,6 +94,9 @@ export function ContentEntryList({
       createdAt: timestamp,
       updatedAt: timestamp,
       data: {},
+      version: 0,
+      translationGroupId: "",
+      hasUnpublishedChanges: false,
     });
   }
 
@@ -404,16 +407,18 @@ export function ContentEntryList({
           description={`Archive ${selected.length} selected entries? They will remain available in the Archived filter.`}
           confirmLabel="Archive selected"
           danger
-          onSubmit={async () => {
-            await setEntries((current) =>
-              current.map((entry) =>
-                selected.includes(entry.id)
-                  ? { ...entry, status: "Archived" }
-                  : entry,
-              ),
-            );
-            setSelected([]);
-            notify("Selected entries archived locally");
+          onSubmit={() => {
+            void (async () => {
+              for (const id of selected) {
+                try {
+                  await setEntryStatus(id, "archive");
+                } catch {
+                  // The store already reported the failure.
+                }
+              }
+              setSelected([]);
+              notify("Selected entries archived");
+            })();
           }}
         />
       )}

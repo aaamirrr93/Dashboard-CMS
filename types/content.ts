@@ -159,6 +159,18 @@ export type Entry = {
   updatedAt: string;
   /** Values keyed by `FieldDef.key`. */
   data: ContentValues;
+  /** Optimistic concurrency counter; the backend requires it on update. */
+  version: number;
+  /** Shared by every locale version of the same document. */
+  translationGroupId: string;
+  /** URL identifier derived from the first UID field. */
+  slug?: string;
+  /** When the current published snapshot went live. */
+  publishedAt?: string;
+  /** When the scheduled publication becomes due. */
+  scheduledAt?: string;
+  /** True when the working draft differs from the published snapshot. */
+  hasUnpublishedChanges?: boolean;
 };
 
 export type Asset = {

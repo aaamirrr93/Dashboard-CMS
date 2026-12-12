@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Icon } from "@/components/shared/icon";
@@ -18,54 +18,95 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
-import type { Entry, EntryStatus } from "@/types/content";
+import { ApiError } from "@/lib/api/client";
+import type { EntryAction } from "@/lib/content/repository";
+import type { Entry } from "@/types/content";
 
 const timezones = ["UTC", "America/New_York", "Asia/Tehran"];
 
+function messageFor(error: unknown): string {
+  if (error instanceof ApiError) return `${error.code}: ${error.report}`;
+  return error instanceof Error && error.message
+    ? error.message
+    : "The publishing action failed.";
+}
+
 export function ScheduledPublicationsView() {
-  const { entries, schemas, setEntries, notify } = useWorkspace();
+  const {
+    schemas,
+    notify,
+    listPublishingQueue,
+    setEntryStatus,
+  } = useWorkspace();
+  const [rows, setRows] = useState<Entry[]>([]);
+  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [timezone, setTimezone] = useState("UTC");
   const [scheduledDate, setScheduledDate] = useState("");
   const [dialog, setDialog] = useState("");
   const [selectedId, setSelectedId] = useState("");
+  const [busy, setBusy] = useState(false);
   const schemaName = (schemaId: string) =>
     schemas.find((schema) => schema.id === schemaId)?.name ?? schemaId;
 
-  const rows = entries.filter(
-    (entry) =>
-      entry.status === "Scheduled" &&
-      entry.title.toLowerCase().includes(search.toLowerCase()),
+  const refresh = useCallback(async () => {
+    try {
+      setRows(await listPublishingQueue("scheduled"));
+      setError("");
+    } catch (caught) {
+      setError(messageFor(caught));
+    }
+  }, [listPublishingQueue]);
+
+  useEffect(() => {
+    let active = true;
+    listPublishingQueue("scheduled")
+      .then((next) => {
+        if (!active) return;
+        setRows(next);
+        setError("");
+      })
+      .catch((caught: unknown) => {
+        if (active) setError(messageFor(caught));
+      });
+    return () => {
+      active = false;
+    };
+  }, [listPublishingQueue]);
+
+  const visible = rows.filter((entry) =>
+    entry.title.toLowerCase().includes(search.toLowerCase()),
   );
-  const selected = entries.find((entry) => entry.id === selectedId);
+  const selected = rows.find((entry) => entry.id === selectedId);
   const dateValueFor = (entry: Entry | undefined) => {
     if (!entry) return "";
-    const schema = schemas.find((item) => item.id === entry.type);
-    const field = schema?.fields.find(
-      (item) => item.type === "DateTime" || item.type === "Date",
-    );
-    const value = field ? entry.data[field.key] : undefined;
-    const iso =
-      typeof value === "string" && value ? value : entry.updatedAt;
+    const iso = entry.scheduledAt ?? entry.updatedAt;
     return iso ? iso.slice(0, 16) : "";
   };
 
-  function changeStatus(status: EntryStatus) {
-    void setEntries((current) =>
-      current.map((entry) =>
-        entry.id === selectedId
-          ? { ...entry, status, updatedAt: new Date().toISOString() }
-          : entry,
-      ),
-    );
-    notify(`Entry ${status.toLowerCase()} locally`);
-    setDialog("");
+  async function transition(
+    action: EntryAction,
+    options: { scheduledAt?: string } | undefined,
+    success: string,
+  ) {
+    if (!selectedId) return;
+    setBusy(true);
+    try {
+      await setEntryStatus(selectedId, action, options);
+      await refresh();
+      notify(success);
+      setDialog("");
+    } catch (caught) {
+      setError(messageFor(caught));
+      setDialog("");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function formatScheduled(entry: Entry) {
-    const value = dateValueFor(entry);
-    if (!value) return "Not scheduled";
-    return new Date(value).toLocaleString("en-US", {
+  function formatTime(iso: string | undefined) {
+    if (!iso) return "Not scheduled";
+    return new Date(iso).toLocaleString("en-US", {
       timeZone: timezone,
       month: "short",
       day: "numeric",
@@ -79,7 +120,7 @@ export function ScheduledPublicationsView() {
       <PageHeader
         title="Scheduled Publications"
         eyebrow="Publishing"
-        description="The right content, at the right time. All times shown in UTC."
+        description="The right content, at the right time. The server time is shown in the selected zone."
       />
 
       <Panel>
@@ -113,6 +154,15 @@ export function ScheduledPublicationsView() {
           </div>
         </div>
 
+        {error && (
+          <div
+            role="alert"
+            className="mx-4 mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200"
+          >
+            {error}
+          </div>
+        )}
+
         <Table>
           <TableHeader>
             <TableRow className="border-line bg-canvas hover:bg-canvas">
@@ -129,7 +179,7 @@ export function ScheduledPublicationsView() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((entry) => (
+            {visible.map((entry) => (
               <TableRow key={entry.id} className="border-line">
                 <TableCell className="px-5 py-5">
                   <button
@@ -143,13 +193,13 @@ export function ScheduledPublicationsView() {
                   >
                     {entry.title}
                     <span className="mt-1 block text-xs font-normal text-subtle">
-                      {schemaName(entry.type)} · Version 1 · {entry.locale}
+                      {schemaName(entry.type)} · {entry.locale}
                     </span>
                   </button>
                 </TableCell>
                 <TableCell className="px-5">Publish</TableCell>
                 <TableCell className="px-5 text-xs">
-                  {formatScheduled(entry)}
+                  {formatTime(entry.scheduledAt)}
                 </TableCell>
                 <TableCell className="px-5">
                   <StatusBadge status={entry.status} />
@@ -172,7 +222,7 @@ export function ScheduledPublicationsView() {
           </TableBody>
         </Table>
 
-        {rows.length === 0 && (
+        {visible.length === 0 && (
           <EmptyState
             title="No upcoming publications"
             description="New items will appear here as your content moves through the publishing workflow."
@@ -180,7 +230,7 @@ export function ScheduledPublicationsView() {
         )}
 
         <div className="border-t border-line p-4 text-xs text-subtle">
-          {rows.length} scheduled actions · Local prototype
+          {visible.length} scheduled actions
         </div>
       </Panel>
 
@@ -204,13 +254,15 @@ export function ScheduledPublicationsView() {
               />
             </label>
             <p className="text-xs leading-5 text-subtle">
-              Targets draft version 1. No worker is connected in this prototype;
-              scheduled publication does not execute automatically.
+              Stored on the server:{" "}
+              {formatTime(selected?.scheduledAt)}. The scheduler publishes the
+              entry at that time.
             </p>
             <div className="flex justify-between gap-3">
               <Button
                 variant="danger"
                 size="app"
+                disabled={busy}
                 onClick={() => setDialog("Cancel schedule")}
               >
                 Cancel schedule
@@ -218,9 +270,18 @@ export function ScheduledPublicationsView() {
               <Button
                 variant="brand"
                 size="app"
+                disabled={busy}
                 onClick={() => {
-                  setDialog("");
-                  notify("Schedule updated locally");
+                  const time = Date.parse(scheduledDate);
+                  if (Number.isNaN(time)) {
+                    setError("Choose a publication date and time.");
+                    return;
+                  }
+                  void transition(
+                    "schedule",
+                    { scheduledAt: new Date(time).toISOString() },
+                    "Publication rescheduled",
+                  );
                 }}
               >
                 Reschedule
@@ -238,7 +299,9 @@ export function ScheduledPublicationsView() {
           description="Cancel this scheduled publication? The entry returns to draft and remains available in the Content Manager."
           confirmLabel="Confirm"
           danger
-          onSubmit={() => changeStatus("Draft")}
+          onSubmit={() =>
+            void transition("cancelSchedule", undefined, "Schedule cancelled")
+          }
         />
       )}
 

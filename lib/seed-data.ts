@@ -161,6 +161,8 @@ export const initialSchemas: Schema[] = [
 export const initialEntries: Entry[] = [
   {
     id: "entry-1",
+    version: 1,
+    translationGroupId: "entry-1",
     type: "articles",
     title: "A Guide to Modern Design",
     status: "In Review",
@@ -180,6 +182,8 @@ export const initialEntries: Entry[] = [
   },
   {
     id: "entry-2",
+    version: 1,
+    translationGroupId: "entry-2",
     type: "products",
     title: "Classic Gold Necklace",
     status: "Published",
@@ -196,6 +200,8 @@ export const initialEntries: Entry[] = [
   },
   {
     id: "entry-3",
+    version: 1,
+    translationGroupId: "entry-3",
     type: "authors",
     title: "Editorial Team",
     status: "Published",
@@ -211,6 +217,8 @@ export const initialEntries: Entry[] = [
   },
   {
     id: "entry-4",
+    version: 1,
+    translationGroupId: "entry-4",
     type: "events",
     title: "Autumn Collection Launch",
     status: "Scheduled",
@@ -226,6 +234,8 @@ export const initialEntries: Entry[] = [
   },
   {
     id: "entry-5",
+    version: 1,
+    translationGroupId: "entry-5",
     type: "articles",
     title: "Building a Better Content Workflow",
     status: "Draft",
@@ -241,6 +251,8 @@ export const initialEntries: Entry[] = [
   },
   {
     id: "entry-6",
+    version: 1,
+    translationGroupId: "entry-6",
     type: "pages",
     title: "About us",
     status: "Published",
@@ -252,6 +264,8 @@ export const initialEntries: Entry[] = [
   },
   {
     id: "entry-7",
+    version: 1,
+    translationGroupId: "entry-7",
     type: "articles",
     title: "The Power of Reusable Components",
     status: "Published",
@@ -266,6 +280,8 @@ export const initialEntries: Entry[] = [
   },
   {
     id: "entry-8",
+    version: 1,
+    translationGroupId: "entry-8",
     type: "articles",
     title: "راهنمای طراحی مدرن",
     status: "Draft",

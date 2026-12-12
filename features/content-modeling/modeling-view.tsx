@@ -14,11 +14,19 @@ import {
   SchemaPublishForm,
 } from "@/features/content-modeling/modeling-dialogs";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
+import { ApiError } from "@/lib/api/client";
 import { defaultTitleField } from "@/lib/content/title";
 import { componentSchemas } from "@/lib/seed-data";
 import type { FieldDef, FieldType, Schema } from "@/types/content";
 
 const EMPTY_FIELD: FieldDef = { key: "", name: "", type: "Text" };
+
+function messageFor(error: unknown): string {
+  if (error instanceof ApiError) return `${error.code}: ${error.report}`;
+  return error instanceof Error && error.message
+    ? error.message
+    : "The schema could not be saved.";
+}
 
 /** The backend needs a `titleField` that names one of the schema's fields. */
 function withTitleField(schema: Schema): Schema {
@@ -32,7 +40,9 @@ function withTitleField(schema: Schema): Schema {
 }
 
 export function ModelingView({ componentMode }: { componentMode: boolean }) {
-  const { schemas, setSchemas, entries, notify } = useWorkspace();
+  const { schemas, setSchemas, createSchema, saveSchema, entries, notify } =
+    useWorkspace();
+  const [error, setError] = useState("");
   const [components, setComponents] = useState<Schema[]>(componentSchemas);
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
@@ -123,21 +133,38 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
     notify("Field configuration saved");
   }
 
-  function publishSchema() {
+  async function publishSchema() {
     if (!schema) return;
-    if (changes.fields || changes.metadata) {
-      const published: Schema = {
-        ...schema,
-        version: changes.fields ? schema.version + 1 : schema.version,
-        updatedAt: new Date().toISOString(),
-      };
+    const published: Schema = {
+      ...schema,
+      version: changes.fields ? schema.version + 1 : schema.version,
+      updatedAt: new Date().toISOString(),
+    };
+    if (componentMode) {
       setList((current) =>
         current.map((item) => (item.api === selected ? published : item)),
       );
+      resetChanges();
+      setDialog("");
+      notify("Component saved in this local prototype");
+      return;
     }
-    resetChanges();
-    setDialog("");
-    notify("Schema published in this local prototype");
+    try {
+      const saved = await saveSchema(
+        published,
+        changes.fields && !changes.metadata,
+      );
+      setList((current) =>
+        current.map((item) => (item.api === selected ? saved : item)),
+      );
+      setError("");
+      resetChanges();
+      setDialog("");
+      notify("Schema saved");
+    } catch (caught) {
+      setError(messageFor(caught));
+      setDialog("");
+    }
   }
 
   function removeField() {
@@ -216,6 +243,15 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
         )}
       </PageHeader>
 
+      {error && (
+        <div
+          role="alert"
+          className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200"
+        >
+          {error}
+        </div>
+      )}
+
       {schema ? (
         <ModelingSchemaPanel
           schema={schema}
@@ -258,11 +294,26 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
             componentMode={componentMode}
             list={list}
             onCreate={(next) => {
-              setList((current) => [...current, next]);
-              setSelected(next.api);
-              setTab("Fields");
-              setDialog("");
-              notify("Definition created. Add your first field.");
+              if (componentMode) {
+                setList((current) => [...current, next]);
+                setSelected(next.api);
+                setTab("Fields");
+                setDialog("");
+                notify("Definition created. Add your first field.");
+                return;
+              }
+              void (async () => {
+                try {
+                  const saved = await createSchema(next);
+                  setSelected(saved.api);
+                  setTab("Fields");
+                  setDialog("");
+                  setError("");
+                  notify("Definition created. Add your first field.");
+                } catch (caught) {
+                  setError(messageFor(caught));
+                }
+              })();
             }}
           />
         )}
@@ -286,7 +337,11 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
             mode={dialog === "Remove field" ? "remove" : "publish"}
             entryCount={schema ? count(schema) : 0}
             onCancel={() => setDialog("")}
-            onConfirm={dialog === "Remove field" ? removeField : publishSchema}
+                            onConfirm={
+                  dialog === "Remove field"
+                    ? removeField
+                    : () => void publishSchema()
+                }
           />
         )}
       </Modal>

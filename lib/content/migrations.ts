@@ -45,15 +45,16 @@ import {
   uniqueFieldKey,
 } from "./values";
 
-export const WORKSPACE_VERSION = 5;
-export const WORKSPACE_STORAGE_KEY = "forma-workspace-v5";
+export const WORKSPACE_VERSION = 6;
+export const WORKSPACE_STORAGE_KEY = "forma-workspace-v6";
 /** Previous snapshot keys, read once and migrated into the current shape. */
 export const PREVIOUS_STORAGE_KEYS = [
+  "forma-workspace-v5",
   "forma-workspace-v4",
   "forma-workspace-v3",
   "forma-workspace-v2",
 ] as const;
-export const CORRUPT_BACKUP_KEY = "forma-workspace-v5-corrupt";
+export const CORRUPT_BACKUP_KEY = "forma-workspace-v6-corrupt";
 
 export const LEGACY_STORAGE_KEYS = {
   schemas: "forma-schemas",
@@ -668,6 +669,74 @@ function resolveAuthor(name: string, users: WorkspaceUser[]): string {
   );
 }
 
+/**
+ * Adds the version 6 entry metadata to entries stored by earlier snapshots.
+ * The concurrency counter starts at 1, translations are grouped by their slug
+ * (one group per type + slug), the slug is copied from the first UID field, and
+ * the published/scheduled timestamps are recovered where the status implies
+ * them. Existing values are never overwritten.
+ */
+export function withEntryMetadata(
+  entries: Entry[],
+  schemas: Schema[],
+): Entry[] {
+  const slugKeyFor = (type: string) => {
+    const schema = schemas.find((item) => item.id === type);
+    return schema?.fields.find((field) => field.type === "UID")?.key;
+  };
+  const dateKeyFor = (type: string) => {
+    const schema = schemas.find((item) => item.id === type);
+    return schema?.fields.find((field) => field.type === "DateTime")?.key;
+  };
+
+  const slugs = entries.map((entry) => {
+    if (entry.slug) return entry.slug;
+    const key = slugKeyFor(entry.type);
+    const value = key ? entry.data[key] : undefined;
+    return typeof value === "string" && value ? value : undefined;
+  });
+
+  const groups = new Map<string, string>();
+  entries.forEach((entry, index) => {
+    const slug = slugs[index];
+    if (!slug) return;
+    const key = `${entry.type}:${slug}`;
+    const current = groups.get(key);
+    if (!current || entry.id < current) groups.set(key, entry.id);
+  });
+
+  return entries.map((entry, index) => {
+    const slug = slugs[index];
+    const scheduledKey = dateKeyFor(entry.type);
+    const scheduledValue = scheduledKey ? entry.data[scheduledKey] : undefined;
+    const next: Entry = {
+      ...entry,
+      version:
+        typeof entry.version === "number" && entry.version > 0
+          ? entry.version
+          : 1,
+      translationGroupId:
+        entry.translationGroupId ||
+        (slug ? groups.get(`${entry.type}:${slug}`) : undefined) ||
+        entry.id,
+      hasUnpublishedChanges: entry.hasUnpublishedChanges ?? false,
+    };
+    if (!next.slug && slug) next.slug = slug;
+    if (!next.publishedAt && entry.status === "Published") {
+      next.publishedAt = entry.updatedAt;
+    }
+    if (
+      !next.scheduledAt &&
+      entry.status === "Scheduled" &&
+      typeof scheduledValue === "string" &&
+      scheduledValue
+    ) {
+      next.scheduledAt = scheduledValue;
+    }
+    return next;
+  });
+}
+
 /** Preferred first-render role: a role that can manage roles, else the first. */
 export function defaultRoleId(roles: WorkspaceConfig["roles"]): RoleId {
   return (
@@ -682,7 +751,7 @@ export function createSeedSnapshot(seed: WorkspaceSeed): WorkspaceSnapshot {
   return {
     version: WORKSPACE_VERSION,
     schemas: cloneData(seed.schemas),
-    entries: cloneData(seed.entries),
+    entries: withEntryMetadata(cloneData(seed.entries), seed.schemas),
     assets: cloneData(seed.assets),
     apiClients: cloneData(seed.apiClients),
     webhooks: cloneData(seed.webhooks),
@@ -923,6 +992,8 @@ function migrateV2Workspace(
       createdAt: base.createdAt,
       updatedAt: base.updatedAt,
       data,
+      version: 1,
+      translationGroupId: "",
     };
   });
 
@@ -1207,7 +1278,7 @@ export function restoreSnapshot(
     throw new Error("Workspace payload is not an object");
   }
 
-  if (raw.version === WORKSPACE_VERSION) {
+  if (raw.version === WORKSPACE_VERSION || raw.version === 5) {
     if (!Array.isArray(raw.schemas) || !Array.isArray(raw.entries)) {
       throw new Error("Workspace payload is missing collections");
     }
@@ -1248,50 +1319,83 @@ export function restoreSnapshot(
         ? (raw.migrations as WorkspaceMigration[])
         : [],
     };
-    return { snapshot, migrated: false };
+    if (raw.version === WORKSPACE_VERSION) {
+      return { snapshot, migrated: false };
+    }
+    return {
+      snapshot: {
+        ...snapshot,
+        entries: withEntryMetadata(snapshot.entries, snapshot.schemas),
+        migrations: [
+          ...snapshot.migrations,
+          {
+            version: WORKSPACE_VERSION,
+            appliedAt: nowIso(),
+            note: "Migrated workspace snapshot from version 5: added entry version, translation group and publication metadata",
+          },
+        ],
+      },
+      migrated: true,
+    };
   }
 
   if (raw.version === 4) {
-    return {
-      snapshot: repairSnapshot(
-        migrateV4Workspace(
-          raw as MigrationInput,
-          seed,
-          "Migrated workspace snapshot from version 4: renamed dotted API identifiers",
-        ),
+    const snapshot = repairSnapshot(
+      migrateV4Workspace(
+        raw as MigrationInput,
+        seed,
+        "Migrated workspace snapshot from version 4: renamed dotted API identifiers",
       ),
+    );
+    return {
+      snapshot: {
+        ...snapshot,
+        entries: withEntryMetadata(snapshot.entries, snapshot.schemas),
+      },
       migrated: true,
     };
   }
 
   if (raw.version === 3) {
-    return {
-      snapshot: repairSnapshot(
-        migrateV3Workspace(
-          raw as MigrationInput,
-          seed,
-          "Migrated workspace snapshot from version 3",
-        ),
+    const snapshot = repairSnapshot(
+      migrateV3Workspace(
+        raw as MigrationInput,
+        seed,
+        "Migrated workspace snapshot from version 3",
       ),
+    );
+    return {
+      snapshot: {
+        ...snapshot,
+        entries: withEntryMetadata(snapshot.entries, snapshot.schemas),
+      },
       migrated: true,
     };
   }
 
   if (raw.version === 2) {
-    return {
-      snapshot: repairSnapshot(
-        migrateV2Workspace(
-          raw as MigrationInput,
-          seed,
-          "Migrated workspace snapshot from version 2",
-        ),
+    const snapshot = repairSnapshot(
+      migrateV2Workspace(
+        raw as MigrationInput,
+        seed,
+        "Migrated workspace snapshot from version 2",
       ),
+    );
+    return {
+      snapshot: {
+        ...snapshot,
+        entries: withEntryMetadata(snapshot.entries, snapshot.schemas),
+      },
       migrated: true,
     };
   }
 
+  const snapshot = repairSnapshot(migrateLegacyWorkspace(raw, seed));
   return {
-    snapshot: repairSnapshot(migrateLegacyWorkspace(raw, seed)),
+    snapshot: {
+      ...snapshot,
+      entries: withEntryMetadata(snapshot.entries, snapshot.schemas),
+    },
     migrated: true,
   };
 }

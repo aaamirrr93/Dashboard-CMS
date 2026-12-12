@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Avatar } from "@/components/shared/avatar";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -19,37 +19,90 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
+import { ApiError } from "@/lib/api/client";
 import { formatContentValue } from "@/lib/content/values";
 import { formatDate } from "@/lib/format";
-import type { EntryStatus } from "@/types/content";
+import type { EntryAction } from "@/lib/content/repository";
+import type { Entry } from "@/types/content";
+
+function messageFor(error: unknown): string {
+  if (error instanceof ApiError) return `${error.code}: ${error.report}`;
+  return error instanceof Error && error.message
+    ? error.message
+    : "The publishing action failed.";
+}
 
 export function ReviewQueueView() {
-  const { entries, schemas, setEntries, config, notify } = useWorkspace();
+  const {
+    schemas,
+    config,
+    notify,
+    listPublishingQueue,
+    setEntryStatus,
+  } = useWorkspace();
+  const [rows, setRows] = useState<Entry[]>([]);
+  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState("");
   const [selectedId, setSelectedId] = useState("");
+  const [busy, setBusy] = useState(false);
   const userName = (userId: string) =>
     config.users.find((user) => user.id === userId)?.name ?? "Unknown user";
   const schemaName = (schemaId: string) =>
     schemas.find((schema) => schema.id === schemaId)?.name ?? schemaId;
 
-  const rows = entries.filter(
-    (entry) =>
-      entry.status === "In Review" &&
-      entry.title.toLowerCase().includes(search.toLowerCase()),
-  );
-  const selected = entries.find((entry) => entry.id === selectedId);
+  const refresh = useCallback(async () => {
+    try {
+      setRows(await listPublishingQueue("review"));
+      setError("");
+    } catch (caught) {
+      setError(messageFor(caught));
+    }
+  }, [listPublishingQueue]);
 
-  function changeStatus(status: EntryStatus) {
-    void setEntries((current) =>
-      current.map((entry) =>
-        entry.id === selectedId
-          ? { ...entry, status, updatedAt: new Date().toISOString() }
-          : entry,
-      ),
-    );
-    notify(`Entry ${status.toLowerCase()} locally`);
-    setDialog("");
+  useEffect(() => {
+    let active = true;
+    listPublishingQueue("review")
+      .then((next) => {
+        if (!active) return;
+        setRows(next);
+        setError("");
+      })
+      .catch((caught: unknown) => {
+        if (active) setError(messageFor(caught));
+      });
+    return () => {
+      active = false;
+    };
+  }, [listPublishingQueue]);
+
+  const visible = rows.filter((entry) =>
+    entry.title.toLowerCase().includes(search.toLowerCase()),
+  );
+  const selected = rows.find((entry) => entry.id === selectedId);
+
+  async function transition(
+    action: EntryAction,
+    reason: string,
+    success: string,
+  ) {
+    if (!selectedId) return;
+    setBusy(true);
+    try {
+      await setEntryStatus(
+        selectedId,
+        action,
+        reason ? { reason } : undefined,
+      );
+      await refresh();
+      notify(success);
+      setDialog("");
+    } catch (caught) {
+      setError(messageFor(caught));
+      setDialog("");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -79,6 +132,15 @@ export function ReviewQueueView() {
           </Button>
         </div>
 
+        {error && (
+          <div
+            role="alert"
+            className="mx-4 mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200"
+          >
+            {error}
+          </div>
+        )}
+
         <Table>
           <TableHeader>
             <TableRow className="border-line bg-canvas hover:bg-canvas">
@@ -87,7 +149,7 @@ export function ReviewQueueView() {
                 "Submitted by",
                 "Submitted",
                 "Workflow stage",
-                "Reviewer",
+                "Version",
                 "",
               ].map((heading, index) => (
                 <TableHead
@@ -100,7 +162,7 @@ export function ReviewQueueView() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((entry) => (
+            {visible.map((entry) => (
               <TableRow key={entry.id} className="border-line">
                 <TableCell className="px-5 py-5">
                   <button
@@ -113,7 +175,7 @@ export function ReviewQueueView() {
                   >
                     {entry.title}
                     <span className="mt-1 block text-xs font-normal text-subtle">
-                      {schemaName(entry.type)} · Version 1 · {entry.locale}
+                      {schemaName(entry.type)} · {entry.locale}
                     </span>
                   </button>
                 </TableCell>
@@ -127,9 +189,9 @@ export function ReviewQueueView() {
                   {formatDate(entry.updatedAt)}
                 </TableCell>
                 <TableCell className="px-5">
-                  <StatusBadge status="In Review" />
+                  <StatusBadge status={entry.status} />
                 </TableCell>
-                <TableCell className="px-5 text-xs">Alex Morgan</TableCell>
+                <TableCell className="px-5 text-xs">v{entry.version}</TableCell>
                 <TableCell className="pe-4">
                   <Button
                     variant="app"
@@ -147,7 +209,7 @@ export function ReviewQueueView() {
           </TableBody>
         </Table>
 
-        {rows.length === 0 && (
+        {visible.length === 0 && (
           <EmptyState
             title="You’re all caught up"
             description="New items will appear here as your content moves through the publishing workflow."
@@ -155,7 +217,7 @@ export function ReviewQueueView() {
         )}
 
         <div className="border-t border-line p-4 text-xs text-subtle">
-          {rows.length} entries awaiting review · Local prototype
+          {visible.length} entries awaiting review
         </div>
       </Panel>
 
@@ -170,17 +232,18 @@ export function ReviewQueueView() {
             </p>
             <div className="rounded-lg bg-canvas p-4 text-sm">
               <p>
-                Version 1 · Submitted by{" "}
+                Version {selected?.version ?? 1} · Submitted by{" "}
                 {selected ? userName(selected.authorId) : "Unknown user"}
               </p>
               <p className="mt-2 text-xs text-subtle">
-                Assigned to Alex Morgan · Editorial approval
+                Locale {selected?.locale ?? "en"} · Editorial approval
               </p>
             </div>
             <div className="flex justify-end gap-2">
               <Button
                 variant="danger"
                 size="app"
+                disabled={busy}
                 onClick={() => setDialog("Reject content")}
               >
                 Reject
@@ -188,7 +251,14 @@ export function ReviewQueueView() {
               <Button
                 variant="brand"
                 size="app"
-                onClick={() => changeStatus("Published")}
+                disabled={busy}
+                onClick={() =>
+                  void transition(
+                    "approve",
+                    "",
+                    "Entry approved and published",
+                  )
+                }
               >
                 Approve version
               </Button>
@@ -214,7 +284,13 @@ export function ReviewQueueView() {
               placeholder: "Explain what needs to change...",
             },
           ]}
-          onSubmit={() => changeStatus("Draft")}
+          onSubmit={(values) =>
+            void transition(
+              "reject",
+              typeof values.reason === "string" ? values.reason : "",
+              "Entry returned to draft",
+            )
+          }
         />
       )}
 

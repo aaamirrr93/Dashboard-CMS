@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   FormProvider,
   useForm,
@@ -23,8 +23,9 @@ import {
   buildContentSchema,
   type EntryFormValues,
 } from "@/schemas/content";
+import { ApiError } from "@/lib/api/client";
+import type { EntryAction } from "@/lib/content/repository";
 import {
-  createId,
   formatContentValue,
   isEmptyContentValue,
   isInternalKey,
@@ -33,12 +34,7 @@ import { deriveEntryTitle } from "@/lib/content/title";
 import { hasPermission } from "@/lib/permissions";
 import { formatDate, formatRelativeTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
-import type {
-  ContentValues,
-  Entry,
-  EntryStatus,
-  Schema,
-} from "@/types/content";
+import type { ContentValues, Entry, Schema } from "@/types/content";
 
 /**
  * Form defaults for a content type: the schema's defaults, overlaid with the
@@ -56,13 +52,31 @@ function createEntryResolver(schema: Schema): Resolver<EntryFormValues> {
   ) as Resolver<EntryFormValues>;
 }
 
-const statusConfirm: Record<string, { status: EntryStatus; label: string }> = {
-  "Publish content": { status: "Published", label: "Publish" },
-  "Submit for review": { status: "In Review", label: "Submit for review" },
-  "Schedule publication": { status: "Scheduled", label: "Schedule" },
-  Unpublish: { status: "Draft", label: "Unpublish" },
-  "Archive entry": { status: "Archived", label: "Archive" },
+const statusConfirm: Record<
+  string,
+  { action: EntryAction; label: string; success: string }
+> = {
+  "Publish content": { action: "publish", label: "Publish", success: "Published" },
+  "Submit for review": {
+    action: "submit",
+    label: "Submit for review",
+    success: "Submitted for review",
+  },
+  "Schedule publication": {
+    action: "schedule",
+    label: "Schedule",
+    success: "Scheduled",
+  },
+  Unpublish: { action: "unpublish", label: "Unpublish", success: "Unpublished" },
+  "Archive entry": { action: "archive", label: "Archive", success: "Archived" },
 };
+
+function messageFor(error: unknown): string {
+  if (error instanceof ApiError) return `${error.code}: ${error.report}`;
+  return error instanceof Error && error.message
+    ? error.message
+    : "The entry could not be saved.";
+}
 
 export function ContentEntryEditor({
   entry,
@@ -71,10 +85,24 @@ export function ContentEntryEditor({
   entry: Entry;
   onClose: () => void;
 }) {
-  const { schemas, entries, setEntries, config, notify, roleDefinition } =
-    useWorkspace();
+  const {
+    schemas,
+    entries,
+    config,
+    notify,
+    roleDefinition,
+    createEntry,
+    updateEntry,
+    setEntryStatus,
+    listTranslations,
+    createTranslation,
+    reloadEntry,
+  } = useWorkspace();
   const [current, setCurrent] = useState(entry);
   const [editorLocale, setEditorLocale] = useState(entry.locale);
+  const [translations, setTranslations] = useState<Entry[]>([entry]);
+  const [conflict, setConflict] = useState(false);
+  const [formError, setFormError] = useState("");
   const [dialog, setDialog] = useState("");
   const [mediaField, setMediaField] = useState("");
   const [version, setVersion] = useState(3);
@@ -103,6 +131,21 @@ export function ContentEntryEditor({
   const canPublish = hasPermission(roleDefinition, "content", "publish");
   const isNew = !entries.some((item) => item.id === current.id);
 
+  useEffect(() => {
+    if (!current.id) return;
+    let active = true;
+    void listTranslations(current.id)
+      .then((rows) => {
+        if (active) setTranslations(rows);
+      })
+      .catch(() => {
+        // The editor still works for the current entry.
+      });
+    return () => {
+      active = false;
+    };
+  }, [current.id, listTranslations]);
+
   const entryResolver = useMemo<Resolver<EntryFormValues>>(
     () => createEntryResolver(editorSchema),
     [editorSchema],
@@ -119,57 +162,143 @@ export function ContentEntryEditor({
     .filter((field) => field.required && isEmptyContentValue(values[field.key]))
     .map((field) => field.name);
 
-  async function save(nextStatus: EntryStatus = "Draft") {
+  /** Shows backend field errors on the matching form controls. */
+  function handleError(error: unknown) {
+    if (error instanceof ApiError) {
+      if (error.code === "CONCURRENT_MODIFICATION") {
+        setConflict(true);
+        return;
+      }
+      if (error.code === "ENTRY_VALIDATION_FAILED") {
+        let matched = false;
+        for (const field of error.fields) {
+          const key = field.path.replace(/^data\./, "").split(".")[0];
+          if (editorSchema.fields.some((item) => item.key === key)) {
+            form.setError(key, { type: "server", message: field.message });
+            matched = true;
+          }
+        }
+        setFormError(matched ? error.message : error.report);
+        return;
+      }
+      setFormError(`${error.code}: ${error.report}`);
+      return;
+    }
+    setFormError(messageFor(error));
+  }
+
+  async function refreshTranslations(id: string) {
+    try {
+      setTranslations(await listTranslations(id));
+    } catch {
+      // Keep the list that is already shown.
+    }
+  }
+
+  /**
+   * Writes the form through the per-resource methods. A new entry is created;
+   * a different locale updates its translation, or creates one in the same
+   * translation group.
+   */
+  async function persistDraft(): Promise<Entry | null> {
     const valid = await form.trigger();
-    if (!valid) return false;
+    if (!valid) return null;
+    setFormError("");
     const nextValues = form.getValues() as ContentValues;
     const slugKey = editorSchema.fields.find((field) => field.type === "UID")?.key;
-    const slug = slugKey ? formatContentValue(nextValues[slugKey]) : "";
-    const translation = slug
-      ? entries.find(
-          (item) =>
-            item.type === current.type &&
-            item.locale === editorLocale &&
-            slugKey !== undefined &&
-            formatContentValue(item.data[slugKey]) === slug,
-        )
-      : undefined;
-    const id =
-      editorLocale === current.locale ? current.id : (translation?.id ?? createId());
+    const slug = slugKey ? formatContentValue(nextValues[slugKey]).trim() : "";
     const data: ContentValues = { ...current.data, ...nextValues };
-    const next: Entry = {
-      ...current,
-      id,
-      data,
-      title: deriveEntryTitle(editorSchema, data, current.title),
-      status: nextStatus,
-      locale: editorLocale,
-      updatedAt: new Date().toISOString(),
-    };
-    setSnapshots((existing) => ({
-      ...existing,
-      [current.id]: [...(existing[current.id] || [current.data]), { ...nextValues }],
-    }));
-    await setEntries((existing) =>
-      existing.some((item) => item.id === next.id)
-        ? existing.map((item) => (item.id === next.id ? next : item))
-        : [next, ...existing],
-    );
-    setCurrent(next);
-    notify(
-      `${nextStatus === "Published" ? "Published" : nextStatus === "In Review" ? "Submitted for review" : `${nextStatus === "Scheduled" ? "Scheduled" : "Draft"} saved`} locally · ${next.title}`,
-    );
-    return true;
+    const title = deriveEntryTitle(editorSchema, data, current.title);
+    try {
+      let saved: Entry;
+      if (isNew) {
+        saved = await createEntry({
+          type: editorSchema.id,
+          locale: editorLocale,
+          data,
+          title,
+          ...(slug ? { slug } : {}),
+        });
+      } else {
+        const translation = translations.find(
+          (item) => item.locale === editorLocale && item.id !== current.id,
+        );
+        if (translation) {
+          saved = await updateEntry(translation.id, {
+            version: translation.version,
+            data,
+            title,
+          });
+        } else if (editorLocale !== current.locale) {
+          saved = await createTranslation(current.id, {
+            locale: editorLocale,
+            data,
+            title,
+            ...(slug ? { slug } : {}),
+          });
+        } else {
+          saved = await updateEntry(current.id, {
+            version: current.version,
+            data,
+            title,
+          });
+        }
+      }
+      setSnapshots((existing) => ({
+        ...existing,
+        [current.id]: [
+          ...(existing[current.id] || [current.data]),
+          { ...nextValues },
+        ],
+      }));
+      setCurrent(saved);
+      await refreshTranslations(saved.id);
+      return saved;
+    } catch (error) {
+      handleError(error);
+      return null;
+    }
+  }
+
+  async function saveDraft() {
+    const saved = await persistDraft();
+    if (saved) notify(`Draft saved · ${saved.title}`);
+  }
+
+  async function applyStatus(
+    action: EntryAction,
+    options?: { scheduledAt?: string },
+  ) {
+    const saved = await persistDraft();
+    if (!saved) return;
+    try {
+      const updated = await setEntryStatus(saved.id, action, options);
+      setCurrent(updated);
+      await refreshTranslations(updated.id);
+      notify(
+        `${statusConfirm[dialog]?.success ?? updated.status} · ${updated.title}`,
+      );
+    } catch (error) {
+      handleError(error);
+    }
+  }
+
+  async function reload() {
+    try {
+      const fresh = await reloadEntry(current.id);
+      setCurrent(fresh);
+      form.reset(defaultsFor(editorSchema, fresh.data));
+      setConflict(false);
+      setFormError("");
+      notify("Reloaded the latest entry version");
+    } catch (error) {
+      handleError(error);
+    }
   }
 
   function changeLocale(next: string) {
     setEditorLocale(next);
-    const translation = entries.find(
-      (item) =>
-        item.type === current.type &&
-        item.locale === next &&
-        item.id !== current.id,
-    );
+    const translation = translations.find((item) => item.locale === next);
     const data =
       next === current.locale ? current.data : (translation?.data ?? {});
     form.reset(defaultsFor(editorSchema, data));
@@ -204,7 +333,7 @@ export function ContentEntryEditor({
           <Icon name="eye" size={16} />
           Preview
         </Button>
-        <Button variant="app" size="app" onClick={() => save("Draft")}>
+        <Button variant="app" size="app" onClick={() => void saveDraft()}>
           Save draft
         </Button>
         <Button
@@ -269,6 +398,15 @@ export function ContentEntryEditor({
           )}
         </div>
       </div>
+
+      {formError && (
+        <div
+          role="alert"
+          className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200"
+        >
+          {formError}
+        </div>
+      )}
 
       {missing.length > 0 && form.formState.submitCount > 0 && (
         <div
@@ -337,10 +475,8 @@ export function ContentEntryEditor({
             <h3 className="text-sm font-semibold">Translations</h3>
             <div className="mt-4 space-y-3">
               {editorLocales.map((item) => {
-                const translation = entries.find(
-                  (candidate) =>
-                    candidate.type === current.type &&
-                    candidate.locale === item.code,
+                const translation = translations.find(
+                  (candidate) => candidate.locale === item.code,
                 );
                 return (
                   <button
@@ -531,10 +667,10 @@ export function ContentEntryEditor({
           onOpenChange={() => setDialog("")}
           description={
             dialog === "Publish content"
-              ? "Publish this draft in the local prototype? In production, the published snapshot is what your content API delivers."
+              ? "Publish this draft now. The published snapshot is what your content API delivers."
               : dialog === "Schedule publication"
-                ? "Choose when this entry should go live. This preview has no background scheduler."
-                : `Confirm ${dialog.toLowerCase()} for this entry. This action is simulated locally.`
+                ? "Choose when this entry should go live. The server scheduler publishes it, and the server time is shown afterwards."
+                : `Confirm ${dialog.toLowerCase()} for this entry.`
           }
           confirmLabel={`Confirm ${statusConfirm[dialog].label.toLowerCase()}`}
           fields={
@@ -545,15 +681,52 @@ export function ContentEntryEditor({
                     label: "Publication date and time (UTC)",
                     type: "datetime-local",
                     required: true,
-                    help: "Prototype only. No background scheduler will run.",
+                    help: "Must be in the future. The server confirms the stored time.",
                   },
                 ]
               : undefined
           }
-          onSubmit={() => {
-            void save(statusConfirm[dialog].status);
+          onSubmit={(values) => {
+            const scheduledAt =
+              dialog === "Schedule publication" &&
+              typeof values.scheduledAt === "string" &&
+              values.scheduledAt
+                ? new Date(values.scheduledAt).toISOString()
+                : undefined;
+            void applyStatus(statusConfirm[dialog].action, { scheduledAt });
           }}
         />
+      )}
+
+      {conflict && (
+        <Modal
+          title="Newer version available"
+          open
+          onOpenChange={() => setConflict(false)}
+        >
+          <div className="space-y-5">
+            <p className="text-sm leading-6 text-subtle">
+              This entry changed after you opened it, so your save was not
+              applied. Reload the latest version, then make your change again.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="app"
+                size="app"
+                onClick={() => setConflict(false)}
+              >
+                Keep editing
+              </Button>
+              <Button
+                variant="brand"
+                size="app"
+                onClick={() => void reload()}
+              >
+                Reload entry
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
     </>
   );
