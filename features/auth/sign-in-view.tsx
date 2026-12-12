@@ -118,7 +118,7 @@ export function SignInView() {
               <TextField
                 id="signin-password"
                 type="password"
-                placeholder="At least 8 characters"
+                placeholder="Your password"
                 autoComplete="current-password"
                 {...signIn.register("password")}
               />
@@ -168,7 +168,7 @@ export function SignInView() {
               <TextField
                 id="reset-password"
                 type="password"
-                placeholder="At least 8 characters"
+                placeholder="At least 12 characters"
                 autoComplete="new-password"
                 {...reset.register("password")}
               />
@@ -182,7 +182,7 @@ export function SignInView() {
               <TextField
                 id="reset-confirm"
                 type="password"
-                placeholder="At least 8 characters"
+                placeholder="At least 12 characters"
                 autoComplete="new-password"
                 {...reset.register("confirmPassword")}
               />

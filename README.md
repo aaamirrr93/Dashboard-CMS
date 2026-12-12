@@ -91,7 +91,7 @@ implementation today is `createLocalStorageRepository`, and it is the only
 module that touches `localStorage`; swapping in an HTTP client is a single-module
 change and the views do not move.
 
-Workspace content persists under `forma-workspace-v4` as one versioned snapshot
+Workspace content persists under `forma-workspace-v5` as one versioned snapshot
 (schemas, entries, assets, API clients, webhooks, config, preview role and
 migration records). Fields carry stable machine keys (`entry.data` is keyed by
 them, never by a label), schemas and entries carry stable ids, and all
@@ -107,18 +107,20 @@ list, so a locale added in the Locales screen appears there immediately. API
 clients persist their scopes, status and token prefix; webhooks persist their
 events, enabled state, secret prefix and delivery history.
 
-The `forma-workspace-v3` and `forma-workspace-v2` snapshots and the older
+The `forma-workspace-v4`, `forma-workspace-v3` and `forma-workspace-v2` snapshots and the older
 prototype keys (`forma-schemas`, `forma-entries`, `forma-role`) are read once
 and migrated: display-name data keys become field keys, display-name schema
 references become schema ids, numeric entry ids become stable string ids,
 author names resolve to user ids, display sizes/dates become bytes and ISO
-timestamps, and legacy role names map to stable role ids with permissions
-(user `roleId` references are remapped with them). Strings, lists,
+timestamps, legacy role names map to stable role ids with permissions
+(user `roleId` references are remapped with them), and dotted API identifiers
+are rewritten to the backend's dashed form (`sections.hero` -> `sections-hero`)
+together with every field and block reference to them. Strings, lists,
 numbers, booleans, media names and relations are coerced into their typed
 values, anything unresolvable is preserved under internal `__legacy*` keys,
 block instances receive stable ids, and a migration record is appended. Previous
 keys are never rewritten. An unreadable payload is copied to
-`forma-workspace-v4-corrupt`, and the workspace is rebuilt from the legacy keys,
+`forma-workspace-v5-corrupt`, and the workspace is rebuilt from the legacy keys,
 or from the seed when none are usable.
 
 The store loads once on mount, keeps a module-level optimistic buffer so two

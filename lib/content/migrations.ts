@@ -31,6 +31,7 @@ import {
   type PresetRoleId,
 } from "@/lib/permissions";
 import { deriveEntryTitle } from "./title";
+import { RESERVED_SCHEMA_APIS } from "./schema-payload";
 import {
   coerceLegacyValue,
   fieldKeyFromLabel,
@@ -44,14 +45,15 @@ import {
   uniqueFieldKey,
 } from "./values";
 
-export const WORKSPACE_VERSION = 4;
-export const WORKSPACE_STORAGE_KEY = "forma-workspace-v4";
+export const WORKSPACE_VERSION = 5;
+export const WORKSPACE_STORAGE_KEY = "forma-workspace-v5";
 /** Previous snapshot keys, read once and migrated into the current shape. */
 export const PREVIOUS_STORAGE_KEYS = [
+  "forma-workspace-v4",
   "forma-workspace-v3",
   "forma-workspace-v2",
 ] as const;
-export const CORRUPT_BACKUP_KEY = "forma-workspace-v4-corrupt";
+export const CORRUPT_BACKUP_KEY = "forma-workspace-v5-corrupt";
 
 export const LEGACY_STORAGE_KEYS = {
   schemas: "forma-schemas",
@@ -100,6 +102,24 @@ function cloneData<T>(value: T): T {
     return structuredClone(value);
   }
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** Backend rule for schema identifiers: lowercase, dashes, no dots. */
+export const SCHEMA_ID_PATTERN = /^[a-z][a-z0-9-]{1,63}$/;
+
+/** Turns any stored identifier into a value the backend accepts. */
+export function backendApiId(raw: string): string {
+  const base = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  const prefixed = /^[a-z]/.test(base) ? base : `type-${base}`.slice(0, 64);
+  const value = prefixed.length >= 2 ? prefixed : "type";
+  return (RESERVED_SCHEMA_APIS as readonly string[]).includes(value)
+    ? `${value}-type`
+    : value;
 }
 
 function slugId(raw: string): string {
@@ -677,6 +697,8 @@ type MigrationInput = {
   schemas?: unknown;
   entries?: unknown;
   assets?: unknown;
+  apiClients?: unknown;
+  webhooks?: unknown;
   config?: unknown;
   role?: unknown;
   migrations?: unknown;
@@ -1022,9 +1044,160 @@ function migrateV3Workspace(
 }
 
 /**
- * Restores a stored payload. Version 4 payloads are read as written (never
- * re-migrated, so ids stay stable); version 3 and version 2 payloads and legacy
- * collections are migrated.
+ * Version 4 payload: read as written, then repaired in place. Nothing is
+ * dropped; the previous storage key stays untouched as a rollback copy.
+ */
+function migrateV4Workspace(
+  raw: MigrationInput,
+  seed: WorkspaceSeed,
+  note: string,
+): WorkspaceSnapshot {
+  const schemas = (Array.isArray(raw.schemas) ? raw.schemas : []).filter(
+    (item): item is Schema =>
+      isRecord(item) &&
+      typeof item.id === "string" &&
+      typeof item.name === "string" &&
+      Array.isArray(item.fields),
+  );
+  if (!schemas.length) return createSeedSnapshot(seed);
+
+  const config = migrateConfig(raw.config, seed.config);
+  const role = text(raw.role);
+  const previousMigrations = Array.isArray(raw.migrations)
+    ? (raw.migrations as WorkspaceMigration[])
+    : [];
+
+  return {
+    version: WORKSPACE_VERSION,
+    schemas,
+    entries: (Array.isArray(raw.entries) ? raw.entries : []).filter(
+      (item): item is Entry =>
+        isRecord(item) && typeof item.id === "string",
+    ),
+    assets: Array.isArray(raw.assets)
+      ? (raw.assets as Asset[])
+      : cloneData(seed.assets),
+    apiClients: Array.isArray(raw.apiClients)
+      ? (raw.apiClients as ApiClient[])
+      : cloneData(seed.apiClients),
+    webhooks: Array.isArray(raw.webhooks)
+      ? (raw.webhooks as Webhook[])
+      : cloneData(seed.webhooks),
+    config,
+    role: config.roles.some((item) => item.id === role)
+      ? role
+      : defaultRoleId(config.roles),
+    migrations: [
+      ...previousMigrations,
+      { version: WORKSPACE_VERSION, appliedAt: nowIso(), note },
+    ],
+  };
+}
+
+/**
+ * Rewrites dotted identifiers (e.g. `sections.hero`) into backend-safe ids and
+ * api values, and points every reference at the new id. Old ids are kept as
+ * aliases so stored relation, component and block references still resolve.
+ */
+function repairSchemaIdentifiers(schemas: Schema[]): {
+  schemas: Schema[];
+  refs: Map<string, string>;
+} {
+  const refs = new Map<string, string>();
+  const usedApis = new Set<string>();
+
+  const renamed = schemas.map((schema) => {
+    const oldId = schema.id;
+    const newId = SCHEMA_ID_PATTERN.test(oldId)
+      ? oldId
+      : backendApiId(oldId);
+    let newApi = backendApiId(schema.api || newId);
+    if (usedApis.has(newApi)) {
+      let suffix = 2;
+      while (usedApis.has(`${newApi}-${suffix}`)) suffix += 1;
+      newApi = `${newApi}-${suffix}`;
+    }
+    usedApis.add(newApi);
+
+    refs.set(oldId, newId);
+    if (schema.api) refs.set(schema.api, newId);
+    refs.set(newApi, newId);
+
+    return { ...schema, id: newId, api: newApi };
+  });
+
+  const repaired = renamed.map((schema) => {
+    const fields = schema.fields.map((field) => {
+      const next: FieldDef = { ...field };
+      if (field.target) next.target = refs.get(field.target) ?? field.target;
+      if (field.component) {
+        next.component = refs.get(field.component) ?? field.component;
+      }
+      if (field.components) {
+        next.components = field.components.map(
+          (component) => refs.get(component) ?? component,
+        );
+      }
+      return next;
+    });
+    const validTitle =
+      schema.titleField &&
+      fields.some((field) => field.key === schema.titleField);
+    return {
+      ...schema,
+      fields,
+      titleField: validTitle ? schema.titleField : titleFieldFor(fields),
+    };
+  });
+
+  return { schemas: repaired, refs };
+}
+
+/** Rewrites stored block component references after a schema id change. */
+function remapDataReferences(
+  data: ContentValues,
+  refs: Map<string, string>,
+): ContentValues {
+  const cloned = cloneData(data);
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+      return;
+    }
+    if (!isRecord(value)) return;
+    if (typeof value.component === "string") {
+      const mapped = refs.get(value.component);
+      if (mapped) value.component = mapped;
+    }
+    for (const nested of Object.values(value)) visit(nested);
+  };
+  visit(cloned);
+  return cloned;
+}
+
+/** Applies the identifier repair and recomputes entry titles. */
+function repairSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
+  const { schemas, refs } = repairSchemaIdentifiers(snapshot.schemas);
+  const byId = new Map(schemas.map((schema) => [schema.id, schema]));
+  const entries = snapshot.entries.map((entry) => {
+    const type = refs.get(entry.type) ?? entry.type;
+    const data = isRecord(entry.data)
+      ? remapDataReferences(entry.data as ContentValues, refs)
+      : {};
+    return {
+      ...entry,
+      type,
+      data,
+      title: deriveEntryTitle(byId.get(type), data, entry.title),
+    };
+  });
+  return { ...snapshot, version: WORKSPACE_VERSION, schemas, entries };
+}
+
+/**
+ * Restores a stored payload. Version 5 payloads are read as written (never
+ * re-migrated, so ids stay stable); version 4 is read and repaired; version 3,
+ * version 2 and legacy collections are migrated and then repaired.
  */
 export function restoreSnapshot(
   raw: unknown,
@@ -1078,12 +1251,27 @@ export function restoreSnapshot(
     return { snapshot, migrated: false };
   }
 
+  if (raw.version === 4) {
+    return {
+      snapshot: repairSnapshot(
+        migrateV4Workspace(
+          raw as MigrationInput,
+          seed,
+          "Migrated workspace snapshot from version 4: renamed dotted API identifiers",
+        ),
+      ),
+      migrated: true,
+    };
+  }
+
   if (raw.version === 3) {
     return {
-      snapshot: migrateV3Workspace(
-        raw as MigrationInput,
-        seed,
-        "Migrated workspace snapshot from version 3",
+      snapshot: repairSnapshot(
+        migrateV3Workspace(
+          raw as MigrationInput,
+          seed,
+          "Migrated workspace snapshot from version 3",
+        ),
       ),
       migrated: true,
     };
@@ -1091,14 +1279,19 @@ export function restoreSnapshot(
 
   if (raw.version === 2) {
     return {
-      snapshot: migrateV2Workspace(
-        raw as MigrationInput,
-        seed,
-        "Migrated workspace snapshot from version 2",
+      snapshot: repairSnapshot(
+        migrateV2Workspace(
+          raw as MigrationInput,
+          seed,
+          "Migrated workspace snapshot from version 2",
+        ),
       ),
       migrated: true,
     };
   }
 
-  return { snapshot: migrateLegacyWorkspace(raw, seed), migrated: true };
+  return {
+    snapshot: repairSnapshot(migrateLegacyWorkspace(raw, seed)),
+    migrated: true,
+  };
 }

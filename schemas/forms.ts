@@ -1,4 +1,7 @@
 import { z } from "zod";
+import {
+  schemaApiMessage,
+} from "@/lib/content/schema-payload";
 
 export type FieldSpec = {
   name: string;
@@ -58,11 +61,24 @@ export function buildFormDefaults(fields: FieldSpec[]) {
   }, {});
 }
 
+/** The backend requires at least 12 characters for new passwords. */
+export const MIN_PASSWORD_LENGTH = 12;
+
 export const passwordFormSchema = z
   .object({
-    currentPassword: z.string().min(8, "Use at least 8 characters"),
-    newPassword: z.string().min(8, "Use at least 8 characters"),
-    confirmPassword: z.string().min(8, "Use at least 8 characters"),
+    currentPassword: z.string().min(1, "Enter your current password"),
+    newPassword: z
+      .string()
+      .min(
+        MIN_PASSWORD_LENGTH,
+        `Use at least ${MIN_PASSWORD_LENGTH} characters`,
+      ),
+    confirmPassword: z
+      .string()
+      .min(
+        MIN_PASSWORD_LENGTH,
+        `Use at least ${MIN_PASSWORD_LENGTH} characters`,
+      ),
   })
   .refine((values) => values.newPassword === values.confirmPassword, {
     message: "Passwords do not match",
@@ -71,13 +87,24 @@ export const passwordFormSchema = z
 
 export const signInSchema = z.object({
   email: z.string().trim().min(1, "Email address is required").email("Enter a valid email address"),
-  password: z.string().min(8, "Use at least 8 characters"),
+  /** The backend checks the password itself; the form only requires a value. */
+  password: z.string().min(1, "Password is required"),
 });
 
 export const resetPasswordSchema = z
   .object({
-    password: z.string().min(8, "Use at least 8 characters"),
-    confirmPassword: z.string().min(8, "Use at least 8 characters"),
+    password: z
+      .string()
+      .min(
+        MIN_PASSWORD_LENGTH,
+        `Use at least ${MIN_PASSWORD_LENGTH} characters`,
+      ),
+    confirmPassword: z
+      .string()
+      .min(
+        MIN_PASSWORD_LENGTH,
+        `Use at least ${MIN_PASSWORD_LENGTH} characters`,
+      ),
   })
   .refine((values) => values.password === values.confirmPassword, {
     message: "Passwords do not match",
@@ -94,10 +121,10 @@ export const contentTypeSchema = z.object({
     .string()
     .trim()
     .min(1, "API identifier is required")
-    .regex(
-      /^[a-z0-9.-]+$/,
-      "Use lowercase letters, numbers, dots and dashes only",
-    ),
+    .superRefine((value, context) => {
+      const message = schemaApiMessage(value);
+      if (message) context.addIssue({ code: "custom", message });
+    }),
   description: z.string(),
 });
 

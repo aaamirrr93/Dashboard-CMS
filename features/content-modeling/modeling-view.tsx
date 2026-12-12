@@ -14,10 +14,22 @@ import {
   SchemaPublishForm,
 } from "@/features/content-modeling/modeling-dialogs";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
+import { defaultTitleField } from "@/lib/content/title";
 import { componentSchemas } from "@/lib/seed-data";
 import type { FieldDef, FieldType, Schema } from "@/types/content";
 
 const EMPTY_FIELD: FieldDef = { key: "", name: "", type: "Text" };
+
+/** The backend needs a `titleField` that names one of the schema's fields. */
+function withTitleField(schema: Schema): Schema {
+  if (
+    schema.titleField &&
+    schema.fields.some((field) => field.key === schema.titleField)
+  ) {
+    return schema;
+  }
+  return { ...schema, titleField: defaultTitleField(schema.fields) };
+}
 
 export function ModelingView({ componentMode }: { componentMode: boolean }) {
   const { schemas, setSchemas, entries, notify } = useWorkspace();
@@ -47,7 +59,10 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
     setList((current) =>
       current.map((item) =>
         item.api === selected
-          ? { ...next, updatedAt: new Date().toISOString() }
+          ? {
+              ...withTitleField(next),
+              updatedAt: new Date().toISOString(),
+            }
           : item,
       ),
     );
@@ -81,7 +96,11 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
   }
 
   function pickFieldType(type: FieldType) {
-    setField({ key: "", name: "", type });
+    setField(
+      type === "Relation"
+        ? { key: "", name: "", type, cardinality: "one" }
+        : { key: "", name: "", type },
+    );
     setFieldIndex(-1);
     setDialog("Configure field");
   }

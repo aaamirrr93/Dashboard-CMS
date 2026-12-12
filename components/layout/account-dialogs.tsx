@@ -131,7 +131,11 @@ function PasswordForm({ onDone }: { onDone: () => void }) {
           <TextField
             id={`account-${field.name}`}
             type="password"
-            placeholder="At least 8 characters"
+            placeholder={
+              field.name === "currentPassword"
+                ? "Your current password"
+                : "At least 12 characters"
+            }
             {...form.register(field.name)}
           />
         </FormField>

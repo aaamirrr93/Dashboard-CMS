@@ -241,7 +241,7 @@ export function UsersView() {
           title="Invite user"
           open
           onOpenChange={() => setDialog("")}
-          description="Prototype only. No invitation email is sent."
+          description="Prototype only. No invitation email is sent; the password is validated but not stored."
           confirmLabel="Save changes"
           fields={[
             {
@@ -256,6 +256,15 @@ export function UsersView() {
               type: "email",
               required: true,
               placeholder: "name@example.com",
+            },
+            {
+              name: "password",
+              label: "Password",
+              type: "password",
+              required: true,
+              minLength: 12,
+              help: "At least 12 characters.",
+              placeholder: "At least 12 characters",
             },
             {
               name: "role",

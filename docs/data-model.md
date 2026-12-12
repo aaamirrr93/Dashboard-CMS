@@ -126,7 +126,7 @@ One field definition inside a `Schema`.
 | `required` | `boolean` | optional | Editor/validator requirement. When absent, treated as not required. |
 | `localized` | `boolean` | optional | Marks the field as translatable. See [Localization](#localization). |
 | `help` | `string` | optional | Help text shown under the input. |
-| `options` | `string[]` | optional | Allowed values for `Select`, `Multi-select`, `Radio` and `Checkbox`. |
+| `options` | `string[]` | required in the app for `Select`, `Multi-select`, `Radio` and `Checkbox` | Allowed values; at least one, trimmed and unique. |
 | `target` | `string` | optional | `Schema.id` of the related collection; used by `Relation`. |
 | `cardinality` | `"one" \| "many"` | optional | Relation cardinality. Absent is treated as `"one"`. |
 | `min` | `number` | optional | Minimum for `Number` / `Decimal`. |
@@ -146,14 +146,14 @@ A content type, single type or component definition.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `id` | `string` | yes | Stable identity used by entries, relations and blocks. Uniqueness: unique across `WorkspaceSnapshot.schemas`. |
+| `id` | `string` | yes | Stable identity used by entries, relations and blocks. Uniqueness: unique across `WorkspaceSnapshot.schemas`. A schema created in the app sets `id` equal to `api`; migrated ids stay stable. |
 | `name` | `string` | yes | Display name. Not an identity. |
-| `api` | `string` | yes | API identifier. Uniqueness: unique across content types; the create dialog rejects a duplicate with “This API identifier already exists”. |
+| `api` | `string` | yes | API identifier. Must match `^[a-z][a-z0-9-]{1,63}$` (no dots) and must not be one of `admin`, `api`, `auth`, `components`, `content-types`, `entries`, `health`, `locales`, `media`, `menus`, `permissions`, `roles`, `settings`, `users`. Uniqueness: unique across content types; the create dialog rejects a duplicate with “This API identifier already exists”. |
 | `kind` | `SchemaKind` | yes | `Collection Type`, `Single Type` or `Component`. |
 | `icon` | `string` | yes | Icon token name. |
 | `description` | `string` | yes | Free text. |
 | `version` | `number` | yes | Definition version, starting at `1` for migrated schemas. |
-| `titleField` | `string` | optional | `FieldDef.key` whose value becomes `Entry.title`. |
+| `titleField` | `string` | optional | `FieldDef.key` whose value becomes `Entry.title`. Set on every schema edit: when absent or stale it falls back to the default title field. |
 | `fields` | `FieldDef[]` | yes | Ordered field definitions. |
 | `createdAt` | `string` | yes | ISO 8601 timestamp. |
 | `updatedAt` | `string` | yes | ISO 8601 timestamp. |
@@ -161,7 +161,8 @@ A content type, single type or component definition.
 
 `titleField` resolution: the stored `FieldDef.key` when it matches a field;
 otherwise the first required text-like field (`Text`, `UID`, `Email`, `URL`),
-then the first text-like field, then the first field.
+then the first text-like field (`defaultTitleField` in `lib/content/title.ts`),
+then the first field.
 
 ## Content
 
