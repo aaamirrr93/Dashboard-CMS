@@ -19,6 +19,98 @@ npm run start   # serve the production build
 npm run lint    # eslint
 ```
 
+## Run frontend + backend locally
+
+The dashboard runs against the Java Spring Boot backend in `D:/pl/java/Backend-CMS`
+(PostgreSQL 16, Flyway migrations). The browser calls `/api/v1/**` on its own origin
+and Next.js proxies those requests to `API_PROXY_TARGET`.
+
+### Prerequisites
+
+- JDK 21 (`JAVA_HOME` must point at it; `./mvnw` uses `JAVA_HOME`, so `java` on `PATH` does not matter)
+- Docker Desktop, running (PostgreSQL 16 runs in Compose)
+- Node.js 20 or newer
+
+### Backend
+
+1. Install dependencies and create the local environment file in `D:/pl/java/Backend-CMS`:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Edit `.env` for local development:
+
+   - `SPRING_PROFILES_ACTIVE=dev`
+   - `CMS_CORS_ALLOWED_ORIGINS=http://localhost:3000` (exact frontend origin)
+   - `MEDIA_ROOT=C:/Users/<you>/forma-cms-media` (absolute Windows path outside the repository)
+   - `CMS_BOOTSTRAP_ADMIN_EMAIL` and `CMS_BOOTSTRAP_ADMIN_PASSWORD` (12+ characters)
+   - `CMS_WEBHOOK_ENC_KEY` (base64 of 32 random bytes; optional in dev)
+
+2. Start PostgreSQL 16:
+
+   ```bash
+   docker compose -f docker-compose.dev.yml up -d postgres
+   docker compose -f docker-compose.dev.yml ps
+   ```
+
+3. Load the environment and start the backend. Spring Boot reads real environment
+   variables, not `.env`:
+
+   Git Bash (Windows):
+
+   ```bash
+   set -a; source .env; set +a
+   export JAVA_HOME="/c/Users/<you>/.jdks/openjdk-21.0.2"
+   ./mvnw spring-boot:run
+   ```
+
+   PowerShell (Windows):
+
+   ```powershell
+   $env:JAVA_HOME = "C:\Users\<you>\.jdks\openjdk-21.0.2"
+   Get-Content .env | Where-Object { $_ -match '^[A-Z_]+=' } | ForEach-Object {
+     $name, $value = $_ -split '=', 2
+     Set-Item -Path "Env:$name" -Value $value
+   }
+   .\mvnw.cmd spring-boot:run
+   ```
+
+   Flyway applies the migrations on startup. The backend listens on
+   `http://localhost:8080`.
+
+4. Check the backend:
+
+   ```bash
+   curl http://localhost:8080/actuator/health
+   curl http://localhost:8080/v3/api-docs
+   ```
+
+   Swagger UI: `http://localhost:8080/swagger-ui.html`.
+
+### Frontend
+
+1. Create `.env.local` in this repository:
+
+   ```bash
+   NEXT_PUBLIC_CMS_BACKEND=http
+   API_PROXY_TARGET=http://localhost:8080
+   ```
+
+   Use `NEXT_PUBLIC_CMS_BACKEND=local` to keep the local-storage fallback.
+
+2. Install, build and start:
+
+   ```bash
+   npm install
+   npx tsc --noEmit
+   npm run lint
+   npm run build
+   npm run dev
+   ```
+
+   Open `http://localhost:3000` and sign in with the bootstrap administrator.
+
 ## Routes
 
 | Route | Screen |
