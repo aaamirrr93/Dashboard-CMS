@@ -129,7 +129,15 @@ export function ContentEntryEditor({
       ];
   const editorDirection = directionFor(editorLocale);
   const canPublish = hasPermission(roleDefinition, "content", "publish");
+  const canUpdate = hasPermission(roleDefinition, "content", "update");
+  const canCreate = hasPermission(roleDefinition, "content", "create");
   const isNew = !entries.some((item) => item.id === current.id);
+  const canEdit = isNew ? canCreate : canUpdate;
+  const moreActions = [
+    ...(canUpdate ? ["Submit for review"] : []),
+    ...(canPublish ? ["Schedule publication", "Unpublish"] : []),
+    ...(canUpdate ? ["Archive entry"] : []),
+  ];
 
   useEffect(() => {
     if (!current.id) return;
@@ -333,12 +341,18 @@ export function ContentEntryEditor({
           <Icon name="eye" size={16} />
           Preview
         </Button>
-        <Button variant="app" size="app" onClick={() => void saveDraft()}>
+        <Button
+          variant="app"
+          size="app"
+          disabled={!canEdit}
+          onClick={() => void saveDraft()}
+        >
           Save draft
         </Button>
         <Button
           variant="brand"
           size="app"
+          disabled={!canEdit}
           onClick={async () => {
             if (await form.trigger()) {
               setDialog(canPublish ? "Publish content" : "Submit for review");
@@ -370,18 +384,14 @@ export function ContentEntryEditor({
             variant="app"
             size="icon-app"
             aria-label="More publishing actions"
+            disabled={moreActions.length === 0}
             onClick={() => setMore(!more)}
           >
             <Icon name="more" size={16} />
           </Button>
           {more && (
             <div className="absolute end-0 top-12 z-10 w-52 rounded-lg border border-line bg-surface p-2 shadow-lg">
-              {[
-                "Schedule publication",
-                "Submit for review",
-                "Unpublish",
-                "Archive entry",
-              ].map((label) => (
+              {moreActions.map((label) => (
                 <button
                   key={label}
                   type="button"

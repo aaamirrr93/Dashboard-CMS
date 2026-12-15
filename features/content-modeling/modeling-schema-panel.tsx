@@ -24,6 +24,7 @@ export function ModelingSchemaPanel({
   tab,
   onTabChange,
   dirty,
+  readOnly,
   entryCount,
   onAddField,
   onOpenField,
@@ -35,6 +36,7 @@ export function ModelingSchemaPanel({
   tab: string;
   onTabChange: (tab: string) => void;
   dirty: boolean;
+  readOnly: boolean;
   entryCount: number;
   onAddField: () => void;
   onOpenField: (field: FieldDef, index: number) => void;
@@ -79,6 +81,7 @@ export function ModelingSchemaPanel({
       {tab === "Fields" && (
         <FieldsTab
           schema={schema}
+          readOnly={readOnly}
           entryCount={entryCount}
           onAddField={onAddField}
           onOpenField={onOpenField}
@@ -91,7 +94,14 @@ export function ModelingSchemaPanel({
         <PreviewTab schema={schema} notify={notify} />
       )}
 
-      {tab === "Settings" && <SettingsTab schema={schema} onUpdate={onUpdate} notify={notify} />}
+      {tab === "Settings" && (
+        <SettingsTab
+          schema={schema}
+          readOnly={readOnly}
+          onUpdate={onUpdate}
+          notify={notify}
+        />
+      )}
 
       {tab === "Version history" && (
         <HistoryTab
@@ -106,6 +116,7 @@ export function ModelingSchemaPanel({
 
 function FieldsTab({
   schema,
+  readOnly,
   entryCount,
   onAddField,
   onOpenField,
@@ -113,6 +124,7 @@ function FieldsTab({
   onShowPreview,
 }: {
   schema: Schema;
+  readOnly: boolean;
   entryCount: number;
   onAddField: () => void;
   onOpenField: (field: FieldDef, index: number) => void;
@@ -131,7 +143,12 @@ function FieldsTab({
               Drag fields to reorder or use the arrow controls.
             </p>
           </div>
-          <Button variant="app" size="app" onClick={onAddField}>
+          <Button
+            variant="app"
+            size="app"
+            disabled={readOnly}
+            onClick={onAddField}
+          >
             <Icon name="plus" size={16} />
             Add field
           </Button>
@@ -141,7 +158,7 @@ function FieldsTab({
           {schema.fields.map((item, index) => (
             <div
               key={`${item.key}-${index}`}
-              draggable
+              draggable={!readOnly}
               onDragStart={() => setDrag(index)}
               onDragOver={(event) => event.preventDefault()}
               onDrop={() => onMove(drag, index)}
@@ -187,6 +204,7 @@ function FieldsTab({
                 type="button"
                 className="inline-flex size-11 shrink-0 items-center justify-center rounded-[7px] text-subtle hover:bg-elevated hover:text-ink"
                 aria-label={`Move ${item.name} up`}
+                disabled={readOnly}
                 onClick={() => onMove(index, index - 1)}
               >
                 <span>↑</span>
@@ -195,6 +213,7 @@ function FieldsTab({
                 type="button"
                 className="inline-flex size-11 shrink-0 items-center justify-center rounded-[7px] text-subtle hover:bg-elevated hover:text-ink"
                 aria-label={`Configure ${item.name}`}
+                disabled={readOnly}
                 onClick={() => onOpenField(item, index)}
               >
                 <Icon name="edit" size={15} />
@@ -205,8 +224,9 @@ function FieldsTab({
 
         <button
           type="button"
+          disabled={readOnly}
           onClick={onAddField}
-          className="mt-4 flex min-h-14 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-violet-300 text-sm font-medium text-brand"
+          className="mt-4 flex min-h-14 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-violet-300 text-sm font-medium text-brand disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Icon name="plus" size={17} />
           Add another field
@@ -291,10 +311,12 @@ function PreviewTab({
 
 function SettingsTab({
   schema,
+  readOnly,
   onUpdate,
   notify,
 }: {
   schema: Schema;
+  readOnly: boolean;
   onUpdate: (next: Schema, change?: "fields" | "metadata") => void;
   notify: (message: string) => void;
 }) {
@@ -309,6 +331,7 @@ function SettingsTab({
       <FormField label="Display name" htmlFor="schema-name" required>
         <TextField
           id="schema-name"
+          disabled={readOnly}
           value={schema.name}
           onChange={(event) => {
             if (event.target.value === schema.name) return;
@@ -326,6 +349,7 @@ function SettingsTab({
       <FormField label="Description" htmlFor="schema-description">
         <TextAreaField
           id="schema-description"
+          disabled={readOnly}
           value={schema.description}
           onChange={(event) => {
             if (event.target.value === schema.description) return;
@@ -346,12 +370,13 @@ function SettingsTab({
           <input
             type="checkbox"
             aria-label={label}
+            disabled={readOnly}
             className="size-4 accent-violet-600"
             defaultChecked={label !== "Require review before publishing"}
           />
         </div>
       ))}
-      <Button type="submit" variant="brand" size="app">
+      <Button type="submit" variant="brand" size="app" disabled={readOnly}>
         Save settings
       </Button>
     </form>

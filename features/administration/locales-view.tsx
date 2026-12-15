@@ -24,7 +24,8 @@ function localeLabel(locales: Locale[], code: string) {
 }
 
 export function LocalesView() {
-  const { notify, config, setConfig } = useWorkspace();
+  const { notify, config, setConfig, can } = useWorkspace();
+  const canUpdate = can("settings", "update");
   const locales = config.locales;
   const defaultLocale = config.settings.defaultLocale;
   const [search, setSearch] = useState("");
@@ -55,6 +56,7 @@ export function LocalesView() {
         <Button
           variant="brand"
           size="app"
+          disabled={!canUpdate}
           onClick={() => setDialog("Add locale")}
         >
           <Icon name="plus" size={16} />
@@ -102,7 +104,8 @@ export function LocalesView() {
                 <TableCell className="px-5 py-5">
                   <button
                     type="button"
-                    className="flex items-center gap-3 text-start"
+                    disabled={!canUpdate}
+                    className="flex items-center gap-3 text-start disabled:cursor-not-allowed disabled:opacity-60"
                     onClick={() => {
                       setDetailCode(locale.code);
                       setDialog("Edit locale");
@@ -134,7 +137,8 @@ export function LocalesView() {
                 <TableCell className="pe-4">
                   <button
                     type="button"
-                    className="inline-flex size-11 shrink-0 items-center justify-center rounded-[7px] text-subtle hover:bg-elevated hover:text-ink"
+                    disabled={!canUpdate}
+                    className="inline-flex size-11 shrink-0 items-center justify-center rounded-[7px] text-subtle hover:bg-elevated hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                     aria-label={`Manage ${locale.label}`}
                     onClick={() => {
                       setDetailCode(locale.code);

@@ -47,7 +47,7 @@ const quickActions = [
 
 export function DashboardView() {
   const router = useRouter();
-  const { entries, schemas, can, config } = useWorkspace();
+  const { entries, schemas, can, config, sessionUser } = useWorkspace();
   const [period, setPeriod] = useState("Last 7 days");
   const [tab, setTab] = useState("All content");
   const now = useNow();
@@ -135,7 +135,7 @@ export function DashboardView() {
   return (
     <>
       <PageHeader
-        title="Welcome back, Alex"
+        title={`Welcome back, ${sessionUser?.name?.split(" ")[0] || "Alex"}`}
         description="Here’s what’s happening with your content today."
       >
         <div className="flex min-h-11 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-sm text-subtle">

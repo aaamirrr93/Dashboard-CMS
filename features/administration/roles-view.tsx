@@ -42,7 +42,10 @@ export function RolesView() {
   const [dialog, setDialog] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const readOnly = role?.id === "super-admin" || role?.system === true;
+  // Only the super-admin role is fixed: the backend lets roles:update change the
+  // other built-in roles, but never lets super-admin lose roles:manage.
+  const readOnly = role?.id === "super-admin";
+  const systemRole = role?.system === true;
   const canUpdate = can("roles", "update");
   const canCreate = can("roles", "create");
   const canDelete = can("roles", "delete");
@@ -189,7 +192,7 @@ export function RolesView() {
         <Button
           variant="danger"
           size="app"
-          disabled={readOnly || !canDelete}
+          disabled={readOnly || systemRole || !canDelete}
           onClick={() => setDialog("Delete role")}
         >
           <Icon name="trash" size={16} />
@@ -226,6 +229,13 @@ export function RolesView() {
         <div className="mb-5 rounded-lg border border-line bg-elevated p-4 text-sm">
           <strong>Built-in role.</strong> Super Administrator always keeps full
           access, so its permissions are read-only.
+        </div>
+      )}
+
+      {systemRole && !readOnly && (
+        <div className="mb-5 rounded-lg border border-line bg-elevated p-4 text-sm">
+          <strong>Built-in role.</strong> Its permissions can be changed, but it
+          cannot be deleted.
         </div>
       )}
 

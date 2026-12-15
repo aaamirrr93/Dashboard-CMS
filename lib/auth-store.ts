@@ -9,6 +9,7 @@ import {
 } from "@/lib/api/auth";
 import { listRoles } from "@/lib/api/roles";
 import { ApiError, setUnauthorizedHandler } from "@/lib/api/client";
+import { hasPermission } from "@/lib/permissions";
 
 /**
  * Client session state for HTTP mode. In local mode there is no server
@@ -78,7 +79,9 @@ export function authErrorMessage(error: unknown): string {
 }
 
 async function applySession(session: Session): Promise<void> {
-  const roles = await listRoles().catch(() => [] as WorkspaceRole[]);
+  const roles = hasPermission(session.role, "roles", "read")
+    ? await listRoles().catch(() => [] as WorkspaceRole[])
+    : [];
   publish({
     status: "authenticated",
     user: session.user,

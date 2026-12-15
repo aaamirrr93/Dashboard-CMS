@@ -120,11 +120,13 @@ function SettingsForm({
   tab,
   settings,
   locales,
+  readOnly,
   onSave,
 }: {
   tab: string;
   settings: WorkspaceSettings;
   locales: Locale[];
+  readOnly: boolean;
   onSave: (values: Record<string, string>) => void;
 }) {
   const fields = tabFields(settings, locales)[tab] ?? [];
@@ -151,6 +153,7 @@ function SettingsForm({
           {field.type === "select" ? (
             <SelectField
               id={`settings-${field.name}`}
+              disabled={readOnly}
               {...form.register(field.name)}
             >
               {(field.options ?? []).map((option) => (
@@ -161,12 +164,13 @@ function SettingsForm({
             <TextField
               id={`settings-${field.name}`}
               type={field.type ?? "text"}
+              disabled={readOnly}
               {...form.register(field.name)}
             />
           )}
         </FormField>
       ))}
-      <Button type="submit" variant="brand" size="app">
+      <Button type="submit" variant="brand" size="app" disabled={readOnly}>
         Save changes
       </Button>
     </form>
@@ -213,10 +217,12 @@ function settingsPatch(
 }
 
 export function SettingsView() {
-  const { notify, config, setConfig } = useWorkspace();
+  const { notify, config, setConfig, can } = useWorkspace();
   const [tab, setTab] = useState("General");
+  const canUpdate = can("settings", "update");
 
   function save(tabName: string, values: Record<string, string>) {
+    if (!canUpdate) return;
     const patch = settingsPatch(
       tabName,
       values,
@@ -287,6 +293,7 @@ export function SettingsView() {
               tab={tab}
               settings={config.settings}
               locales={config.locales}
+              readOnly={!canUpdate}
               onSave={(values) => save(tab, values)}
             />
           )}

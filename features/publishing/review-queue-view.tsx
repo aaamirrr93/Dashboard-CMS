@@ -37,6 +37,7 @@ export function ReviewQueueView() {
     schemas,
     config,
     notify,
+    can,
     listPublishingQueue,
     setEntryStatus,
   } = useWorkspace();
@@ -80,6 +81,9 @@ export function ReviewQueueView() {
     entry.title.toLowerCase().includes(search.toLowerCase()),
   );
   const selected = rows.find((entry) => entry.id === selectedId);
+  const canApprove =
+    can("publishing", "approve") || can("content", "approve");
+  const canReject = can("publishing", "approve");
 
   async function transition(
     action: EntryAction,
@@ -243,7 +247,7 @@ export function ReviewQueueView() {
               <Button
                 variant="danger"
                 size="app"
-                disabled={busy}
+                disabled={busy || !canReject}
                 onClick={() => setDialog("Reject content")}
               >
                 Reject
@@ -251,7 +255,7 @@ export function ReviewQueueView() {
               <Button
                 variant="brand"
                 size="app"
-                disabled={busy}
+                disabled={busy || !canApprove}
                 onClick={() =>
                   void transition(
                     "approve",

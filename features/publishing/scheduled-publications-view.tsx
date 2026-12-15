@@ -35,6 +35,7 @@ export function ScheduledPublicationsView() {
   const {
     schemas,
     notify,
+    can,
     listPublishingQueue,
     setEntryStatus,
   } = useWorkspace();
@@ -78,6 +79,7 @@ export function ScheduledPublicationsView() {
     entry.title.toLowerCase().includes(search.toLowerCase()),
   );
   const selected = rows.find((entry) => entry.id === selectedId);
+  const canSchedule = can("content", "publish");
   const dateValueFor = (entry: Entry | undefined) => {
     if (!entry) return "";
     const iso = entry.scheduledAt ?? entry.updatedAt;
@@ -262,7 +264,7 @@ export function ScheduledPublicationsView() {
               <Button
                 variant="danger"
                 size="app"
-                disabled={busy}
+                disabled={busy || !canSchedule}
                 onClick={() => setDialog("Cancel schedule")}
               >
                 Cancel schedule
@@ -270,7 +272,7 @@ export function ScheduledPublicationsView() {
               <Button
                 variant="brand"
                 size="app"
-                disabled={busy}
+                disabled={busy || !canSchedule}
                 onClick={() => {
                   const time = Date.parse(scheduledDate);
                   if (Number.isNaN(time)) {

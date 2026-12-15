@@ -40,7 +40,7 @@ function withTitleField(schema: Schema): Schema {
 }
 
 export function ModelingView({ componentMode }: { componentMode: boolean }) {
-  const { schemas, setSchemas, createSchema, saveSchema, entries, notify } =
+  const { schemas, setSchemas, createSchema, saveSchema, entries, notify, can } =
     useWorkspace();
   const [error, setError] = useState("");
   const [components, setComponents] = useState<Schema[]>(componentSchemas);
@@ -56,6 +56,9 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
 
   const list = componentMode ? components : schemas;
   const setList = componentMode ? setComponents : setSchemas;
+  const permissionModule = componentMode ? "components" : "content-types";
+  const canCreate = can(permissionModule, "create");
+  const canUpdate = can(permissionModule, "update");
   const schema = list.find((item) => item.api === selected);
   const count = (target: Schema) =>
     entries.filter((entry) => entry.type === target.id).length;
@@ -66,6 +69,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
    * bump `version`, and only once the change is saved or published.
    */
   function update(next: Schema, change: "fields" | "metadata" = "metadata") {
+    if (!canUpdate) return;
     setList((current) =>
       current.map((item) =>
         item.api === selected
@@ -116,7 +120,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
   }
 
   function saveField(nextField: FieldDef) {
-    if (!schema) return;
+    if (!schema || !canUpdate) return;
     const currentField = fieldIndex >= 0 ? schema.fields[fieldIndex] : undefined;
     if (
       currentField &&
@@ -134,7 +138,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
   }
 
   async function publishSchema() {
-    if (!schema) return;
+    if (!schema || !canUpdate) return;
     const published: Schema = {
       ...schema,
       version: changes.fields ? schema.version + 1 : schema.version,
@@ -168,7 +172,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
   }
 
   function removeField() {
-    if (!schema) return;
+    if (!schema || !canUpdate) return;
     update(
       {
         ...schema,
@@ -229,6 +233,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
             <Button
               variant="brand"
               size="app"
+              disabled={!canUpdate}
               onClick={() => setDialog("Publish schema")}
             >
               <Icon name="check" size={16} />
@@ -236,7 +241,12 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
             </Button>
           </>
         ) : (
-          <Button variant="brand" size="app" onClick={() => setDialog("Create")}>
+          <Button
+            variant="brand"
+            size="app"
+            disabled={!canCreate}
+            onClick={() => setDialog("Create")}
+          >
             <Icon name="plus" size={16} />
             Create {componentMode ? "component" : "content type"}
           </Button>
@@ -258,6 +268,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
           tab={tab}
           onTabChange={setTab}
           dirty={dirty}
+          readOnly={!canUpdate}
           entryCount={count(schema)}
           onAddField={() => setDialog("Add field")}
           onOpenField={openField}
@@ -294,6 +305,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
             componentMode={componentMode}
             list={list}
             onCreate={(next) => {
+              if (!canCreate) return;
               if (componentMode) {
                 setList((current) => [...current, next]);
                 setSelected(next.api);

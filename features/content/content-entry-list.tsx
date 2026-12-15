@@ -76,6 +76,24 @@ export function ContentEntryList({
     );
   const paged = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
+  if (!schema) {
+    return (
+      <>
+        <PageHeader
+          title="Content Manager"
+          eyebrow="Content"
+          description="Your content, organized. Create, edit, and publish in one place."
+        />
+        <Panel>
+          <EmptyState
+            title="No content types yet"
+            description="Create a content type in Content Types, then add entries here."
+          />
+        </Panel>
+      </>
+    );
+  }
+
   /** Builds a new entry for the active content type and hands it to the editor. */
   function create() {
     if (!schema) return;
@@ -243,6 +261,7 @@ export function ContentEntryList({
               <Button
                 variant="danger"
                 size="app"
+                disabled={!can("content", "update")}
                 onClick={() => setDialog("Archive selected entries")}
               >
                 Archive selected
