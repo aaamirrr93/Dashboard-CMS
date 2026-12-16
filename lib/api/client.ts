@@ -210,6 +210,7 @@ export async function apiRequest<T>(
   const method = options.method ?? "GET";
   const isWrite = method !== "GET";
   let retried = false;
+  let csrfRetried = false;
 
   for (;;) {
     const headers: Record<string, string> = {
@@ -237,6 +238,18 @@ export async function apiRequest<T>(
     }
 
     const error = await toApiError(response);
+    // A rotated or cleared CSRF cookie makes the cached token stale; fetch a
+    // fresh token once and retry the write before reporting the failure.
+    if (
+      response.status === 403 &&
+      error.code === "CSRF_TOKEN_INVALID" &&
+      isWrite &&
+      !csrfRetried
+    ) {
+      csrfRetried = true;
+      resetCsrfToken();
+      continue;
+    }
     const canRefresh =
       response.status === 401 &&
       REFRESHABLE_CODES.has(error.code) &&

@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 
 export function ModelingListView({
   componentMode,
+  savedRemotely = false,
   list,
   filtered,
   filter,
@@ -28,6 +29,7 @@ export function ModelingListView({
   onSelect,
 }: {
   componentMode: boolean;
+  savedRemotely?: boolean;
   list: Schema[];
   filtered: Schema[];
   filter: string;
@@ -168,7 +170,7 @@ export function ModelingListView({
 
         <div className="border-t border-line px-5 py-4 text-xs text-subtle">
           {list.length} {componentMode ? "reusable components" : "content types"} ·
-          Definitions saved in this browser
+          Definitions saved {savedRemotely ? "to the backend" : "in this browser"}
         </div>
       </Panel>
     </>

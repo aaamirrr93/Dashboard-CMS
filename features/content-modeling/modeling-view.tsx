@@ -40,10 +40,11 @@ function withTitleField(schema: Schema): Schema {
 }
 
 export function ModelingView({ componentMode }: { componentMode: boolean }) {
-  const { schemas, setSchemas, createSchema, saveSchema, entries, notify, can } =
+  const { mode, schemas, setSchemas, createSchema, saveSchema, entries, notify, can } =
     useWorkspace();
+  const remote = mode === "http";
   const [error, setError] = useState("");
-  const [components, setComponents] = useState<Schema[]>(componentSchemas);
+  const [localComponents, setLocalComponents] = useState<Schema[]>(componentSchemas);
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All types");
@@ -53,9 +54,20 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
   const [fieldIndex, setFieldIndex] = useState(-1);
   const [dirty, setDirty] = useState(false);
   const [changes, setChanges] = useState({ fields: false, metadata: false });
+  const [savedTitleField, setSavedTitleField] = useState("");
 
-  const list = componentMode ? components : schemas;
-  const setList = componentMode ? setComponents : setSchemas;
+  const contentTypes = remote
+    ? schemas.filter((item) => item.kind !== "Component")
+    : schemas;
+  const components = remote
+    ? schemas.filter((item) => item.kind === "Component")
+    : localComponents;
+  const list = componentMode ? components : contentTypes;
+  const setList = componentMode
+    ? remote
+      ? setSchemas
+      : setLocalComponents
+    : setSchemas;
   const permissionModule = componentMode ? "components" : "content-types";
   const canCreate = can(permissionModule, "create");
   const canUpdate = can(permissionModule, "update");
@@ -92,6 +104,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
   function selectSchema(next: Schema) {
     setSelected(next.api);
     setTab("Fields");
+    setSavedTitleField(next.titleField ?? "");
     resetChanges();
   }
 
@@ -144,7 +157,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
       version: changes.fields ? schema.version + 1 : schema.version,
       updatedAt: new Date().toISOString(),
     };
-    if (componentMode) {
+    if (componentMode && !remote) {
       setList((current) =>
         current.map((item) => (item.api === selected ? published : item)),
       );
@@ -154,13 +167,17 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
       return;
     }
     try {
-      const saved = await saveSchema(
-        published,
-        changes.fields && !changes.metadata,
-      );
+      // `PUT /fields` does not change titleField, so a titleField change needs
+      // the full update endpoint.
+      const fieldsOnly =
+        changes.fields &&
+        !changes.metadata &&
+        (published.titleField ?? "") === savedTitleField;
+      const saved = await saveSchema(published, fieldsOnly);
       setList((current) =>
         current.map((item) => (item.api === selected ? saved : item)),
       );
+      setSavedTitleField(saved.titleField ?? "");
       setError("");
       resetChanges();
       setDialog("");
@@ -277,8 +294,9 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
           notify={notify}
         />
       ) : (
-        <ModelingListView
+                  <ModelingListView
           componentMode={componentMode}
+          savedRemotely={remote}
           list={list}
           filtered={filtered}
           filter={filter}
@@ -306,7 +324,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
             list={list}
             onCreate={(next) => {
               if (!canCreate) return;
-              if (componentMode) {
+              if (componentMode && !remote) {
                 setList((current) => [...current, next]);
                 setSelected(next.api);
                 setTab("Fields");
@@ -318,6 +336,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
                 try {
                   const saved = await createSchema(next);
                   setSelected(saved.api);
+                  setSavedTitleField(saved.titleField ?? "");
                   setTab("Fields");
                   setDialog("");
                   setError("");
@@ -337,7 +356,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
             initialField={field}
             fieldIndex={fieldIndex}
             schema={schema}
-            schemas={schemas}
+            schemas={contentTypes}
             components={components}
             onSave={saveField}
             onRequestRemove={() => setDialog("Remove field")}

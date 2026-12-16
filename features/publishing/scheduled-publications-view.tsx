@@ -274,7 +274,11 @@ export function ScheduledPublicationsView() {
                 size="app"
                 disabled={busy || !canSchedule}
                 onClick={() => {
-                  const time = Date.parse(scheduledDate);
+                  const time = Date.parse(
+                    /Z$/i.test(scheduledDate)
+                      ? scheduledDate
+                      : `${scheduledDate}Z`,
+                  );
                   if (Number.isNaN(time)) {
                     setError("Choose a publication date and time.");
                     return;

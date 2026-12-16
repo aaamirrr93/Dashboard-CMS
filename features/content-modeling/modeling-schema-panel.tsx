@@ -324,7 +324,7 @@ function SettingsTab({
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        notify("Schema settings saved locally");
+        notify("Schema settings updated. Publish changes to save them.");
       }}
       className="max-w-3xl space-y-6 rounded-[10px] border border-line bg-surface p-6"
     >

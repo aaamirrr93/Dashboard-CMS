@@ -55,7 +55,9 @@ export function ContentEntryList({
   const [dialog, setDialog] = useState("");
   const now = useNow();
 
-  const schema = schemas.find((item) => item.id === type) || schemas[0];
+  const contentTypes = schemas.filter((item) => item.kind !== "Component");
+  const schema =
+    contentTypes.find((item) => item.id === type) || contentTypes[0];
   const userName = (userId: string) =>
     config.users.find((user) => user.id === userId)?.name ?? "Unknown user";
   const localeLabel = (code: string) =>
@@ -141,7 +143,7 @@ export function ContentEntryList({
           <p className="px-3 py-3 text-xs font-semibold tracking-widest text-subtle uppercase">
             Content types
           </p>
-          {schemas.map((item) => (
+          {contentTypes.map((item) => (
             <button
               key={item.api}
               type="button"

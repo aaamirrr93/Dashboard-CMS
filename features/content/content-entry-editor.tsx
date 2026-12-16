@@ -113,7 +113,9 @@ export function ContentEntryEditor({
   const now = useNow();
 
   const editorSchema =
-    schemas.find((item) => item.id === current.type) ?? schemas[0];
+    schemas.find((item) => item.id === current.type) ??
+    schemas.find((item) => item.kind !== "Component") ??
+    schemas[0];
   const userName = (userId: string) =>
     config.users.find((user) => user.id === userId)?.name ?? "Unknown user";
   const directionFor = (code: string) =>
@@ -140,7 +142,7 @@ export function ContentEntryEditor({
   ];
 
   useEffect(() => {
-    if (!current.id) return;
+    if (!current.id || isNew) return;
     let active = true;
     void listTranslations(current.id)
       .then((rows) => {
@@ -152,7 +154,7 @@ export function ContentEntryEditor({
     return () => {
       active = false;
     };
-  }, [current.id, listTranslations]);
+  }, [current.id, isNew, listTranslations]);
 
   const entryResolver = useMemo<Resolver<EntryFormValues>>(
     () => createEntryResolver(editorSchema),
@@ -697,12 +699,17 @@ export function ContentEntryEditor({
               : undefined
           }
           onSubmit={(values) => {
-            const scheduledAt =
+            const rawSchedule =
               dialog === "Schedule publication" &&
               typeof values.scheduledAt === "string" &&
               values.scheduledAt
-                ? new Date(values.scheduledAt).toISOString()
-                : undefined;
+                ? values.scheduledAt
+                : "";
+            const scheduledAt = rawSchedule
+              ? new Date(
+                  /Z$/i.test(rawSchedule) ? rawSchedule : `${rawSchedule}Z`,
+                ).toISOString()
+              : undefined;
             void applyStatus(statusConfirm[dialog].action, { scheduledAt });
           }}
         />
