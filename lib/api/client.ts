@@ -217,7 +217,11 @@ export async function apiRequest<T>(
       Accept: "application/json",
       ...options.headers,
     };
-    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    const isFormData =
+      typeof FormData !== "undefined" && options.body instanceof FormData;
+    if (options.body !== undefined && !isFormData) {
+      headers["Content-Type"] = "application/json";
+    }
     if (isWrite) {
       const csrf = await ensureCsrfToken();
       if (csrf.token) headers[csrf.headerName] = csrf.token;
@@ -227,7 +231,12 @@ export async function apiRequest<T>(
       method,
       credentials: "include",
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body:
+        options.body === undefined
+          ? undefined
+          : isFormData
+            ? (options.body as FormData)
+            : JSON.stringify(options.body),
       signal: options.signal,
     });
 

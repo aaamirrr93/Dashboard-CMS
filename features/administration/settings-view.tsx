@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { FormField, SelectField, TextField } from "@/components/shared/form-field";
@@ -135,6 +135,12 @@ function SettingsForm({
     resolver: zodResolver(schema),
     defaultValues: buildFormDefaults(fields),
   });
+
+  // The workspace loads after the first render; show the loaded backend values.
+  useEffect(() => {
+    form.reset(buildFormDefaults(fields));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, settings, locales]);
 
   return (
     <form

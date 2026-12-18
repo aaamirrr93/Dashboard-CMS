@@ -284,6 +284,9 @@ export type WebhookDelivery = {
   succeeded: boolean;
   attemptedAt: string;
   error?: string;
+  attempt?: number;
+  nextRetryAt?: string | null;
+  durationMs?: number | null;
 };
 
 export type Webhook = {

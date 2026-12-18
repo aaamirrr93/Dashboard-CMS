@@ -34,11 +34,23 @@ const events = [
 ];
 
 export function WebhooksView() {
-  const { webhooks, setWebhooks, notify, can } = useWorkspace();
+  const {
+    mode,
+    webhooks,
+    setWebhooks,
+    notify,
+    can,
+    createWebhook,
+    testWebhook,
+    redeliverWebhook,
+    refreshWebhooks,
+  } = useWorkspace();
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState("");
   const [detailId, setDetailId] = useState("");
   const [deliveryId, setDeliveryId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [secretFor, setSecretFor] = useState("");
   const [selectedEvents, setSelectedEvents] = useState<string[]>([
     "content.published",
   ]);
@@ -215,6 +227,12 @@ export function WebhooksView() {
               Signing secret:{" "}
               <code className="text-xs text-ink">{detail.secretPrefix}…</code>
             </p>
+            {secret && secretFor === detail.id && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                Copy this signing secret now. It is shown once:{" "}
+                <code className="break-all text-ink">{secret}</code>
+              </div>
+            )}
             <p className="text-sm text-subtle">
               Created {formatDateTime(detail.createdAt)}
             </p>
@@ -246,7 +264,22 @@ export function WebhooksView() {
             <Button
               variant="app"
               size="app"
-              onClick={() => {
+              onClick={async () => {
+                if (mode === "http") {
+                  try {
+                    await testWebhook(detail.id);
+                    notify(
+                      "Test ping enqueued. Delivery history refreshes when the worker sends it.",
+                    );
+                    setDialog("Delivery history");
+                    for (const delay of [2000, 5000, 10000, 20000, 35000]) {
+                      setTimeout(() => void refreshWebhooks(), delay);
+                    }
+                  } catch {
+                    // The workspace store already reports the error through a toast.
+                  }
+                  return;
+                }
                 recordDelivery(
                   detail.id,
                   detail.events[0] ?? "content.published",
@@ -283,22 +316,36 @@ export function WebhooksView() {
               {JSON.stringify(
                 {
                   event: delivery.event,
-                  actor: "Alex Morgan",
-                  resource: "Content entry",
-                  result: delivery.succeeded
-                    ? "Completed"
-                    : (delivery.error ?? "Destination unavailable"),
-                  credentials: "[redacted]",
+                  status: delivery.statusCode,
+                  succeeded: delivery.succeeded,
+                  attempt: delivery.attempt ?? 1,
+                  error: delivery.error ?? null,
+                  durationMs: delivery.durationMs ?? null,
                 },
                 null,
                 2,
               )}
             </pre>
-            {!delivery.succeeded && (
+            {(mode === "http" || !delivery.succeeded) && (
               <Button
                 variant="app"
                 size="app"
-                onClick={() => {
+                onClick={async () => {
+                  if (mode === "http") {
+                    try {
+                      await redeliverWebhook(delivery.id);
+                      notify(
+                        "Redelivery enqueued. History refreshes when the worker sends it.",
+                      );
+                      setDialog("Delivery history");
+                      for (const delay of [2000, 5000, 10000, 20000, 35000]) {
+                        setTimeout(() => void refreshWebhooks(), delay);
+                      }
+                    } catch {
+                      // The workspace store already reports the error through a toast.
+                    }
+                    return;
+                  }
                   recordDelivery(detail.id, delivery.event, true);
                   notify(
                     `Simulated retry at ${new Date().toLocaleTimeString()}. No network request sent.`,
@@ -306,7 +353,7 @@ export function WebhooksView() {
                   setDialog("Delivery history");
                 }}
               >
-                Retry delivery (demo)
+                {mode === "http" ? "Redeliver" : "Retry delivery (demo)"}
               </Button>
             )}
           </div>
@@ -335,20 +382,21 @@ export function WebhooksView() {
               placeholder: "https://api.example.com/webhooks",
             },
           ]}
-          onSubmit={(values) => {
-            const next: Webhook = {
-              id: createId(),
-              name: values.name,
-              url: values.url,
-              events: selectedEvents,
-              enabled: true,
-              secretPrefix: `whsec_${createId().replace(/-/g, "").slice(0, 4)}`,
-              createdAt: new Date().toISOString(),
-              deliveries: [],
-            };
-            void setWebhooks((current) => [...current, next]);
-            setDetailId(next.id);
-            notify(`${values.name} created`);
+          onSubmit={async (values) => {
+            try {
+              const result = await createWebhook({
+                name: values.name,
+                url: values.url,
+                events: selectedEvents,
+                enabled: true,
+              });
+              setDetailId(result.webhook.id);
+              setSecret(result.secret ?? "");
+              setSecretFor(result.webhook.id);
+              notify(`${values.name} created`);
+            } catch {
+              // The workspace store already reports the error through a toast.
+            }
           }}
         >
           <div className="space-y-3">

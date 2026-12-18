@@ -4,6 +4,7 @@ import { withDerivedTitles } from "@/lib/content/title";
 import { workspaceSeed } from "@/lib/seed-data";
 import type {
   ApiClient,
+  Asset,
   Entry,
   RoleId,
   Schema,
@@ -13,15 +14,22 @@ import type {
 import type {
   CreateEntryInput,
   CreateTranslationInput,
+  CreateWebhookInput,
   EntryAction,
   EntryActionOptions,
+  MediaRecord,
+  MediaUpdateInput,
+  MediaUploadInput,
   PublishingQueueKind,
   UpdateEntryInput,
+  UpdateWebhookInput,
+  WebhookCreateResult,
 } from "@/lib/content/repository";
 
 export type WorkspaceState = {
   schemas: Schema[];
   entries: Entry[];
+  assets: Asset[];
   apiClients: ApiClient[];
   webhooks: Webhook[];
   config: WorkspaceConfig;
@@ -33,6 +41,7 @@ function createServerState(): WorkspaceState {
   return {
     schemas: seed.schemas,
     entries: seed.entries,
+    assets: seed.assets,
     apiClients: seed.apiClients,
     webhooks: seed.webhooks,
     config: seed.config,
@@ -106,6 +115,7 @@ export function loadWorkspace(): Promise<void> {
         publish({
           schemas: snapshot.schemas,
           entries: snapshot.entries,
+          assets: snapshot.assets,
           apiClients: snapshot.apiClients,
           webhooks: snapshot.webhooks,
           config: snapshot.config,
@@ -131,6 +141,7 @@ let queue: Promise<void> = Promise.resolve();
  */
 let entriesBuffer: Entry[] | null = null;
 let schemasBuffer: Schema[] | null = null;
+let assetsBuffer: Asset[] | null = null;
 let apiClientsBuffer: ApiClient[] | null = null;
 let webhooksBuffer: Webhook[] | null = null;
 let configBuffer: WorkspaceConfig | null = null;
@@ -401,4 +412,104 @@ export function listPublishingQueue(
   kind: PublishingQueueKind,
 ): Promise<Entry[]> {
   return getContentRepository(workspaceSeed).listPublishingQueue(kind);
+}
+
+export function uploadMedia(input: MediaUploadInput): Promise<MediaRecord> {
+  return enqueueResource(async () => {
+    const saved = await getContentRepository(workspaceSeed).uploadMedia(input);
+    const next = [saved as Asset, ...(assetsBuffer ?? state.assets)];
+    assetsBuffer = next;
+    publish({ assets: next });
+    return saved;
+  });
+}
+
+export function updateMedia(
+  id: string,
+  input: MediaUpdateInput,
+): Promise<MediaRecord> {
+  return enqueueResource(async () => {
+    const saved = await getContentRepository(workspaceSeed).updateMedia(id, input);
+    const next = (assetsBuffer ?? state.assets).map((asset) =>
+      asset.id === id ? (saved as Asset) : asset,
+    );
+    assetsBuffer = next;
+    publish({ assets: next });
+    return saved;
+  });
+}
+
+export function deleteMedia(id: string): Promise<void> {
+  return enqueueResource(async () => {
+    await getContentRepository(workspaceSeed).deleteMedia(id);
+    const next = (assetsBuffer ?? state.assets).filter(
+      (asset) => asset.id !== id,
+    );
+    assetsBuffer = next;
+    publish({ assets: next });
+  });
+}
+
+export function createWebhook(
+  input: CreateWebhookInput,
+): Promise<WebhookCreateResult> {
+  return enqueueResource(async () => {
+    const result = await getContentRepository(workspaceSeed).createWebhook(input);
+    const next = [result.webhook, ...(webhooksBuffer ?? state.webhooks)];
+    webhooksBuffer = next;
+    publish({ webhooks: next });
+    return result;
+  });
+}
+
+export function updateWebhook(
+  id: string,
+  input: UpdateWebhookInput,
+): Promise<Webhook> {
+  return enqueueResource(async () => {
+    const saved = await getContentRepository(workspaceSeed).updateWebhook(id, input);
+    const next = (webhooksBuffer ?? state.webhooks).map((webhook) =>
+      webhook.id === id ? saved : webhook,
+    );
+    webhooksBuffer = next;
+    publish({ webhooks: next });
+    return saved;
+  });
+}
+
+export function deleteWebhook(id: string): Promise<void> {
+  return enqueueResource(async () => {
+    await getContentRepository(workspaceSeed).deleteWebhook(id);
+    const next = (webhooksBuffer ?? state.webhooks).filter(
+      (webhook) => webhook.id !== id,
+    );
+    webhooksBuffer = next;
+    publish({ webhooks: next });
+  });
+}
+
+export function refreshWebhooks(): Promise<void> {
+  return enqueueResource(async () => {
+    const next = await getContentRepository(workspaceSeed).listWebhooks();
+    webhooksBuffer = next;
+    publish({ webhooks: next });
+  });
+}
+
+export function testWebhook(id: string): Promise<void> {
+  return enqueueResource(async () => {
+    await getContentRepository(workspaceSeed).testWebhook(id);
+    const next = await getContentRepository(workspaceSeed).listWebhooks();
+    webhooksBuffer = next;
+    publish({ webhooks: next });
+  });
+}
+
+export function redeliverWebhook(deliveryId: string): Promise<void> {
+  return enqueueResource(async () => {
+    await getContentRepository(workspaceSeed).redeliverWebhook(deliveryId);
+    const next = await getContentRepository(workspaceSeed).listWebhooks();
+    webhooksBuffer = next;
+    publish({ webhooks: next });
+  });
 }

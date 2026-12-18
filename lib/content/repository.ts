@@ -1,11 +1,16 @@
 import type {
   ApiClient,
+  Asset,
   ContentValues,
   Entry,
+  Locale,
+  LocaleDirection,
+  MediaKind,
   RoleId,
   Schema,
   Webhook,
   WorkspaceConfig,
+  WorkspaceSettings,
   WorkspaceSnapshot,
 } from "@/types/content";
 
@@ -38,6 +43,59 @@ export type CreateTranslationInput = {
   slug?: string;
   /** Local backend only. */
   authorId?: string;
+};
+
+/** A media upload; `visibility` defaults to Private on the backend. */
+export type MediaUploadInput = {
+  file: File;
+  alt?: string;
+  caption?: string;
+  description?: string;
+  visibility?: "Public" | "Private";
+};
+
+/** Partial media metadata update; `null` or blank clears a text field. */
+export type MediaUpdateInput = {
+  alt?: string | null;
+  caption?: string | null;
+  description?: string | null;
+  visibility?: "Public" | "Private";
+};
+
+/** A media item as returned by the backend, mapped to the frontend shape. */
+export type MediaRecord = Asset & {
+  caption?: string | null;
+  description?: string | null;
+  visibility?: "Public" | "Private";
+  mediaType?: MediaKind;
+};
+
+export type CreateWebhookInput = {
+  name: string;
+  url: string;
+  events: string[];
+  enabled?: boolean;
+};
+
+export type UpdateWebhookInput = {
+  name?: string;
+  url?: string;
+  events?: string[];
+  enabled?: boolean;
+};
+
+export type WebhookCreateResult = {
+  webhook: Webhook;
+  /** Plaintext signing secret, returned once on create or rotate. */
+  secret?: string;
+};
+
+export type LocaleInput = {
+  code: string;
+  label: string;
+  direction: LocaleDirection;
+  fallback: string | null;
+  enabled: boolean;
 };
 
 /** Lifecycle actions, mapped onto `/admin/publishing/entries/{id}/*`. */
@@ -105,4 +163,27 @@ export type ContentRepository = {
   ): Promise<Entry>;
 
   listPublishingQueue(kind: PublishingQueueKind): Promise<Entry[]>;
+
+  /** Media library in HTTP mode; local mode uses the seed assets. */
+  listMedia(): Promise<MediaRecord[]>;
+  uploadMedia(input: MediaUploadInput): Promise<MediaRecord>;
+  updateMedia(id: string, input: MediaUpdateInput): Promise<MediaRecord>;
+  deleteMedia(id: string): Promise<void>;
+
+  /** Webhook endpoints and delivery actions. */
+  createWebhook(input: CreateWebhookInput): Promise<WebhookCreateResult>;
+  updateWebhook(id: string, input: UpdateWebhookInput): Promise<Webhook>;
+  deleteWebhook(id: string): Promise<void>;
+  testWebhook(id: string): Promise<void>;
+  redeliverWebhook(deliveryId: string): Promise<void>;
+  listWebhooks(): Promise<Webhook[]>;
+
+  /** Workspace settings and locale administration. */
+  saveSettings(settings: WorkspaceSettings): Promise<WorkspaceSettings>;
+  createLocale(input: LocaleInput): Promise<Locale>;
+  updateLocale(
+    code: string,
+    input: Partial<Omit<LocaleInput, "code">>,
+  ): Promise<Locale>;
+  deleteLocale(code: string): Promise<void>;
 };

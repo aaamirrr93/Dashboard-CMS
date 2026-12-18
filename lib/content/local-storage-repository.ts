@@ -3,10 +3,12 @@ import type {
   ApiClient,
   Entry,
   EntryStatus,
+  Locale,
   RoleId,
   Schema,
   Webhook,
   WorkspaceConfig,
+  WorkspaceSettings,
   WorkspaceSnapshot,
 } from "@/types/content";
 import {
@@ -24,10 +26,17 @@ import type {
   ContentRepository,
   CreateEntryInput,
   CreateTranslationInput,
+  CreateWebhookInput,
   EntryAction,
   EntryActionOptions,
+  LocaleInput,
+  MediaRecord,
+  MediaUpdateInput,
+  MediaUploadInput,
   PublishingQueueKind,
   UpdateEntryInput,
+  UpdateWebhookInput,
+  WebhookCreateResult,
 } from "./repository";
 import { createId } from "./values";
 
@@ -517,6 +526,189 @@ export function createLocalStorageRepository(
               )
             : b.updatedAt.localeCompare(a.updatedAt),
         );
+    },
+
+    async listMedia(): Promise<MediaRecord[]> {
+      return load().assets as MediaRecord[];
+    },
+
+    async uploadMedia(input: MediaUploadInput): Promise<MediaRecord> {
+      const current = load();
+      const now = new Date().toISOString();
+      const isImage = input.file.type.startsWith("image/");
+      const asset: MediaRecord = {
+        id: createId(),
+        name: input.file.name,
+        type: isImage ? "Image" : "Document",
+        sizeBytes: input.file.size,
+        mimeType: input.file.type || "application/octet-stream",
+        color: "#e9e6f4",
+        art: isImage ? "shapes" : "pdf",
+        alt: input.alt ?? "",
+        caption: input.caption ?? null,
+        description: input.description ?? null,
+        visibility: input.visibility ?? "Private",
+        createdAt: now,
+        updatedAt: now,
+        url:
+          isImage && typeof URL !== "undefined" && URL.createObjectURL
+            ? URL.createObjectURL(input.file)
+            : undefined,
+      };
+      save("assets", [asset, ...current.assets]);
+      return asset;
+    },
+
+    async updateMedia(
+      id: string,
+      input: MediaUpdateInput,
+    ): Promise<MediaRecord> {
+      const current = load();
+      const existing = current.assets.find((asset) => asset.id === id);
+      if (!existing) {
+        throw new ApiError({
+          status: 404,
+          code: "MEDIA_NOT_FOUND",
+          message: "This media asset no longer exists.",
+        });
+      }
+      const updated: MediaRecord = {
+        ...(existing as MediaRecord),
+        ...(input.alt !== undefined ? { alt: input.alt ?? "" } : {}),
+        ...(input.caption !== undefined ? { caption: input.caption } : {}),
+        ...(input.description !== undefined
+          ? { description: input.description }
+          : {}),
+        ...(input.visibility !== undefined
+          ? { visibility: input.visibility }
+          : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      save(
+        "assets",
+        current.assets.map((asset) => (asset.id === id ? updated : asset)),
+      );
+      return updated;
+    },
+
+    async deleteMedia(id: string): Promise<void> {
+      const current = load();
+      save(
+        "assets",
+        current.assets.filter((asset) => asset.id !== id),
+      );
+    },
+
+    async createWebhook(input: CreateWebhookInput): Promise<WebhookCreateResult> {
+      const current = load();
+      const prefix = `whsec_${createId().replace(/-/g, "").slice(0, 8)}`;
+      const webhook: Webhook = {
+        id: createId(),
+        name: input.name,
+        url: input.url,
+        events: input.events,
+        enabled: input.enabled ?? true,
+        secretPrefix: prefix,
+        createdAt: new Date().toISOString(),
+        deliveries: [],
+      };
+      save("webhooks", [webhook, ...current.webhooks]);
+      return { webhook, secret: `${prefix}_local` };
+    },
+
+    async updateWebhook(
+      id: string,
+      input: UpdateWebhookInput,
+    ): Promise<Webhook> {
+      const current = load();
+      const existing = current.webhooks.find((item) => item.id === id);
+      if (!existing) {
+        throw new ApiError({
+          status: 404,
+          code: "WEBHOOK_NOT_FOUND",
+          message: "This webhook no longer exists.",
+        });
+      }
+      const updated: Webhook = {
+        ...existing,
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.url !== undefined ? { url: input.url } : {}),
+        ...(input.events !== undefined ? { events: input.events } : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+      };
+      save(
+        "webhooks",
+        current.webhooks.map((item) => (item.id === id ? updated : item)),
+      );
+      return updated;
+    },
+
+    async deleteWebhook(id: string): Promise<void> {
+      const current = load();
+      save(
+        "webhooks",
+        current.webhooks.filter((item) => item.id !== id),
+      );
+    },
+
+    async testWebhook(): Promise<void> {
+      // Local preview simulates deliveries in the view.
+    },
+
+    async redeliverWebhook(): Promise<void> {
+      // Local preview simulates deliveries in the view.
+    },
+
+    async listWebhooks(): Promise<Webhook[]> {
+      return load().webhooks;
+    },
+
+    async saveSettings(settings: WorkspaceSettings): Promise<WorkspaceSettings> {
+      const current = load();
+      const config: WorkspaceConfig = { ...current.config, settings };
+      save("config", config);
+      return settings;
+    },
+
+    async createLocale(input: LocaleInput): Promise<Locale> {
+      const current = load();
+      const locale: Locale = { ...input };
+      save("config", {
+        ...current.config,
+        locales: [...current.config.locales, locale],
+      });
+      return locale;
+    },
+
+    async updateLocale(
+      code: string,
+      input: Partial<Omit<LocaleInput, "code">>,
+    ): Promise<Locale> {
+      const current = load();
+      const existing = current.config.locales.find((item) => item.code === code);
+      if (!existing) {
+        throw new ApiError({
+          status: 404,
+          code: "LOCALE_NOT_FOUND",
+          message: "This locale no longer exists.",
+        });
+      }
+      const updated: Locale = { ...existing, ...input, code };
+      save("config", {
+        ...current.config,
+        locales: current.config.locales.map((item) =>
+          item.code === code ? updated : item,
+        ),
+      });
+      return updated;
+    },
+
+    async deleteLocale(code: string): Promise<void> {
+      const current = load();
+      save("config", {
+        ...current.config,
+        locales: current.config.locales.filter((item) => item.code !== code),
+      });
     },
   };
 }

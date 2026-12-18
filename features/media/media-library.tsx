@@ -18,9 +18,8 @@ import { SearchField } from "@/components/shared/search-field";
 import { Button } from "@/components/ui/button";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
 import { buildFormSchema, buildFormDefaults } from "@/schemas/forms";
-import { initialAssets } from "@/lib/seed-data";
-import { createId } from "@/lib/content/values";
 import { formatBytes, formatDate } from "@/lib/format";
+import type { MediaRecord } from "@/lib/content/repository";
 import type { Asset } from "@/types/workspace";
 import { cn } from "@/lib/utils";
 
@@ -41,8 +40,8 @@ function MediaBody({
   onSelect?: (asset: Asset) => void;
   withHeader?: boolean;
 }) {
-  const { notify, can } = useWorkspace();
-  const [assets, setAssets] = useState<Asset[]>(initialAssets);
+  const { notify, can, assets, uploadMedia, updateMedia, deleteMedia } =
+    useWorkspace();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All files");
   const [folder, setFolder] = useState("All media");
@@ -50,6 +49,7 @@ function MediaBody({
   const [selected, setSelected] = useState<string[]>([]);
   const [detail, setDetail] = useState<Asset | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
   const filtered = assets.filter(
@@ -65,9 +65,31 @@ function MediaBody({
   });
 
   function openDetail(asset: Asset) {
+    const record = asset as MediaRecord;
     setDetail(asset);
     setConfirm(false);
-    form.reset({ alt: asset.alt, caption: "", description: "" });
+    setDeleteError("");
+    form.reset({
+      alt: asset.alt,
+      caption: record.caption ?? "",
+      description: record.description ?? "",
+    });
+  }
+
+  async function handleFiles(files: File[]) {
+    if (files.length === 0) return;
+    try {
+      for (const file of files) {
+        await uploadMedia({ file });
+      }
+      notify(
+        files.length === 1
+          ? `${files[0].name} uploaded`
+          : `${files.length} files uploaded`,
+      );
+    } catch {
+      // The workspace store already reports the error through a toast.
+    }
   }
 
   return (
@@ -106,26 +128,8 @@ function MediaBody({
         className="hidden"
         onChange={(event) => {
           const files = Array.from(event.target.files || []);
-          const now = new Date().toISOString();
-          setAssets((current) => [
-            ...files.map((file): Asset => ({
-              id: createId(),
-              name: file.name,
-              type: file.type.startsWith("image/") ? "Image" : "Document",
-              sizeBytes: file.size,
-              mimeType: file.type || "application/octet-stream",
-              color: "#e9e6f4",
-              art: file.type.startsWith("image/") ? "shapes" : "pdf",
-              alt: "",
-              createdAt: now,
-              updatedAt: now,
-              url: file.type.startsWith("image/")
-                ? URL.createObjectURL(file)
-                : undefined,
-            })),
-            ...current,
-          ]);
-          notify(`${files.length} file(s) added for this session only`);
+          event.target.value = "";
+          void handleFiles(files);
         }}
       />
 
@@ -347,16 +351,20 @@ function MediaBody({
             </div>
             <form
               className="space-y-4"
-              onSubmit={form.handleSubmit((values) => {
-                setAssets((current) =>
-                  current.map((asset) =>
-                    asset.name === detail.name
-                      ? { ...asset, alt: values.alt }
-                      : asset,
-                  ),
-                );
-                notify("Media metadata updated for this session");
-                setDetail(null);
+              onSubmit={form.handleSubmit(async (values) => {
+                try {
+                  await updateMedia(detail.id, {
+                    alt: values.alt ?? "",
+                    caption: values.caption ? values.caption : null,
+                    description: values.description
+                      ? values.description
+                      : null,
+                  });
+                  notify("Media metadata updated");
+                  setDetail(null);
+                } catch {
+                  // The workspace store already reports the error through a toast.
+                }
               })}
             >
               <h3 className="font-semibold">{detail.name}</h3>
@@ -389,7 +397,20 @@ function MediaBody({
                   type="button"
                   variant="danger"
                   size="app"
-                  onClick={() => setConfirm(true)}
+                  onClick={async () => {
+                    try {
+                      await deleteMedia(detail.id);
+                      notify(`${detail.name} deleted`);
+                      setDetail(null);
+                    } catch (error) {
+                      setDeleteError(
+                        error instanceof Error && error.message
+                          ? error.message
+                          : "Deletion blocked: this asset is referenced by retained content versions.",
+                      );
+                      setConfirm(true);
+                    }
+                  }}
                 >
                   Delete asset
                 </Button>
@@ -403,8 +424,8 @@ function MediaBody({
                 role="alert"
                 className="mt-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200"
               >
-                Deletion blocked: this asset is referenced by retained content
-                versions.
+                {deleteError ||
+                  "Deletion blocked: this asset is referenced by retained content versions."}
                 <button
                   type="button"
                   className="mt-2 block min-h-9 font-medium underline"

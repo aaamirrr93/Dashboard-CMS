@@ -34,14 +34,29 @@ import {
   setWebhooks as storeSetWebhooks,
   subscribe,
   updateEntry as storeUpdateEntry,
+  uploadMedia as storeUploadMedia,
+  updateMedia as storeUpdateMedia,
+  deleteMedia as storeDeleteMedia,
+  createWebhook as storeCreateWebhook,
+  updateWebhook as storeUpdateWebhook,
+  deleteWebhook as storeDeleteWebhook,
+  testWebhook as storeTestWebhook,
+  redeliverWebhook as storeRedeliverWebhook,
+  refreshWebhooks as storeRefreshWebhooks,
 } from "@/lib/workspace-store";
 import type {
   CreateEntryInput,
   CreateTranslationInput,
+  CreateWebhookInput,
   EntryAction,
   EntryActionOptions,
+  MediaRecord,
+  MediaUpdateInput,
+  MediaUploadInput,
   PublishingQueueKind,
   UpdateEntryInput,
+  UpdateWebhookInput,
+  WebhookCreateResult,
 } from "@/lib/content/repository";
 import {
   getAuthServerSnapshot,
@@ -57,6 +72,7 @@ import { hasPermission } from "@/lib/permissions";
 import type { SessionUser } from "@/lib/api/auth";
 import type {
   ApiClient,
+  Asset,
   PermissionAction,
   PermissionModule,
   Webhook,
@@ -90,10 +106,20 @@ type WorkspaceContextValue = {
     input: CreateTranslationInput,
   ) => Promise<Entry>;
   listPublishingQueue: (kind: PublishingQueueKind) => Promise<Entry[]>;
+  assets: Asset[];
+  uploadMedia: (input: MediaUploadInput) => Promise<MediaRecord>;
+  updateMedia: (id: string, input: MediaUpdateInput) => Promise<MediaRecord>;
+  deleteMedia: (id: string) => Promise<void>;
   apiClients: ApiClient[];
   setApiClients: (value: SetStateAction<ApiClient[]>) => Promise<void>;
   webhooks: Webhook[];
   setWebhooks: (value: SetStateAction<Webhook[]>) => Promise<void>;
+  createWebhook: (input: CreateWebhookInput) => Promise<WebhookCreateResult>;
+  updateWebhook: (id: string, input: UpdateWebhookInput) => Promise<Webhook>;
+  deleteWebhook: (id: string) => Promise<void>;
+  testWebhook: (id: string) => Promise<void>;
+  redeliverWebhook: (deliveryId: string) => Promise<void>;
+  refreshWebhooks: () => Promise<void>;
   config: WorkspaceConfig;
   setConfig: (value: SetStateAction<WorkspaceConfig>) => Promise<void>;
   role: Role;
@@ -118,7 +144,7 @@ type WorkspaceContextValue = {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const { schemas, entries, apiClients, webhooks, config, role } =
+  const { schemas, entries, assets, apiClients, webhooks, config, role } =
     useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const auth = useSyncExternalStore(
     subscribeAuth,
@@ -203,10 +229,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       listTranslations: storeListTranslations,
       createTranslation: storeCreateTranslation,
       listPublishingQueue: storeListPublishingQueue,
+      assets,
+      uploadMedia: storeUploadMedia,
+      updateMedia: storeUpdateMedia,
+      deleteMedia: storeDeleteMedia,
       apiClients,
       setApiClients: storeSetApiClients,
       webhooks,
       setWebhooks: storeSetWebhooks,
+      createWebhook: storeCreateWebhook,
+      updateWebhook: storeUpdateWebhook,
+      deleteWebhook: storeDeleteWebhook,
+      testWebhook: storeTestWebhook,
+      redeliverWebhook: storeRedeliverWebhook,
+      refreshWebhooks: storeRefreshWebhooks,
       config: effectiveConfig,
       setConfig: storeSetConfig,
       role: roleDefinition?.id ?? role,
@@ -227,6 +263,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [
       schemas,
       entries,
+      assets,
       apiClients,
       webhooks,
       effectiveConfig,
