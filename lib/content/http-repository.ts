@@ -1,6 +1,13 @@
 import { apiRequest } from "@/lib/api/client";
 import { listActivityLogs as apiListActivityLogs } from "@/lib/api/activity-logs";
 import {
+  createApiClient as apiCreateApiClient,
+  listApiClients as apiListApiClients,
+  revokeApiClient as apiRevokeApiClient,
+  rotateApiClientToken as apiRotateApiClientToken,
+  updateApiClient as apiUpdateApiClient,
+} from "@/lib/api/api-clients";
+import {
   createMenu as apiCreateMenu,
   deleteMenu as apiDeleteMenu,
   listMenus as apiListMenus,
@@ -33,7 +40,9 @@ import type {
 } from "@/types/content";
 import { WORKSPACE_VERSION, type WorkspaceSeed } from "./migrations";
 import type {
+  ApiClientTokenResult,
   ContentRepository,
+  CreateApiClientInput,
   CreateEntryInput,
   CreateMenuInput,
   CreateTranslationInput,
@@ -46,6 +55,7 @@ import type {
   MediaUpdateInput,
   MediaUploadInput,
   PublishingQueueKind,
+  UpdateApiClientInput,
   UpdateEntryInput,
   UpdateMenuInput,
   UpdateUserInput,
@@ -404,6 +414,7 @@ export function createHttpRepository(seed: WorkspaceSeed): ContentRepository {
         mediaResult,
         menuResult,
         userResult,
+        apiClientResult,
       ] = await Promise.allSettled([
         apiRequest<LocaleDto[]>("/admin/locales"),
         apiRequest<SettingsDto>("/admin/settings"),
@@ -411,6 +422,7 @@ export function createHttpRepository(seed: WorkspaceSeed): ContentRepository {
         readAllPages<MediaDto>("/admin/media"),
         apiListMenus(),
         apiListUsers(),
+        apiListApiClients(),
       ]);
       let locales = seed.config.locales;
       if (localeResult.status === "fulfilled") {
@@ -437,6 +449,10 @@ export function createHttpRepository(seed: WorkspaceSeed): ContentRepository {
         userResult.status === "fulfilled"
           ? userResult.value
           : seed.config.users;
+      const apiClients =
+        apiClientResult.status === "fulfilled"
+          ? apiClientResult.value
+          : seed.apiClients;
       lastLocales = locales;
       lastSettings = settings;
       return {
@@ -444,7 +460,7 @@ export function createHttpRepository(seed: WorkspaceSeed): ContentRepository {
         schemas: [...contentTypes, ...components].map(toSchema),
         entries,
         assets,
-        apiClients: seed.apiClients,
+        apiClients,
         webhooks,
         config: { ...seed.config, locales, settings, menus, users },
         role: seed.config.roles[0]?.id ?? "",
@@ -822,6 +838,31 @@ export function createHttpRepository(seed: WorkspaceSeed): ContentRepository {
 
     async listActivityLogs(): Promise<ActivityLog[]> {
       return apiListActivityLogs({ page: 1, size: 100, sort: "createdAt,desc" });
+    },
+
+    listApiClients(): Promise<ApiClient[]> {
+      return apiListApiClients();
+    },
+
+    createApiClient(
+      input: CreateApiClientInput,
+    ): Promise<ApiClientTokenResult> {
+      return apiCreateApiClient(input);
+    },
+
+    updateApiClient(
+      id: string,
+      input: UpdateApiClientInput,
+    ): Promise<ApiClient> {
+      return apiUpdateApiClient(id, input);
+    },
+
+    deleteApiClient(id: string): Promise<void> {
+      return apiRevokeApiClient(id);
+    },
+
+    rotateApiClient(id: string): Promise<ApiClientTokenResult> {
+      return apiRotateApiClientToken(id);
     },
   };
 }

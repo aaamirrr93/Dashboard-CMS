@@ -14,6 +14,8 @@ import type {
   WorkspaceUser,
 } from "@/types/content";
 import type {
+  ApiClientTokenResult,
+  CreateApiClientInput,
   CreateEntryInput,
   CreateMenuInput,
   CreateTranslationInput,
@@ -25,6 +27,7 @@ import type {
   MediaUpdateInput,
   MediaUploadInput,
   PublishingQueueKind,
+  UpdateApiClientInput,
   UpdateEntryInput,
   UpdateMenuInput,
   UpdateUserInput,
@@ -595,5 +598,62 @@ export function updateUser(
     );
     publishConfig({ users });
     return saved;
+  });
+}
+
+export function refreshApiClients(): Promise<void> {
+  return enqueueResource(async () => {
+    const clients = await getContentRepository(workspaceSeed).listApiClients();
+    apiClientsBuffer = clients;
+    publish({ apiClients: clients });
+  });
+}
+
+export function createApiClient(
+  input: CreateApiClientInput,
+): Promise<ApiClientTokenResult> {
+  return enqueueResource(async () => {
+    const result = await getContentRepository(workspaceSeed).createApiClient(input);
+    const clients = [result.client, ...(apiClientsBuffer ?? state.apiClients)];
+    apiClientsBuffer = clients;
+    publish({ apiClients: clients });
+    return result;
+  });
+}
+
+export function updateApiClient(
+  id: string,
+  input: UpdateApiClientInput,
+): Promise<ApiClient> {
+  return enqueueResource(async () => {
+    const saved = await getContentRepository(workspaceSeed).updateApiClient(id, input);
+    const clients = (apiClientsBuffer ?? state.apiClients).map((client) =>
+      client.id === id ? saved : client,
+    );
+    apiClientsBuffer = clients;
+    publish({ apiClients: clients });
+    return saved;
+  });
+}
+
+export function deleteApiClient(id: string): Promise<void> {
+  return enqueueResource(async () => {
+    const repository = getContentRepository(workspaceSeed);
+    await repository.deleteApiClient(id);
+    const clients = await repository.listApiClients();
+    apiClientsBuffer = clients;
+    publish({ apiClients: clients });
+  });
+}
+
+export function rotateApiClient(id: string): Promise<ApiClientTokenResult> {
+  return enqueueResource(async () => {
+    const result = await getContentRepository(workspaceSeed).rotateApiClient(id);
+    const clients = (apiClientsBuffer ?? state.apiClients).map((client) =>
+      client.id === id ? result.client : client,
+    );
+    apiClientsBuffer = clients;
+    publish({ apiClients: clients });
+    return result;
   });
 }

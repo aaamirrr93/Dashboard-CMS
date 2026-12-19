@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FormProvider, useForm } from "react-hook-form";
 import {
   FormField,
@@ -8,10 +8,17 @@ import {
   TextField,
 } from "@/components/shared/form-field";
 import { Icon } from "@/components/shared/icon";
+import { Modal } from "@/components/shared/modal";
 import { Panel } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { DynamicForm } from "@/features/content/dynamic-form";
+import {
+  getSchemaVersion,
+  listSchemaVersions,
+  type SchemaVersionDetail,
+  type SchemaVersionSummary,
+} from "@/lib/api/schema-versions";
 import { formatDate } from "@/lib/format";
 import type { FieldDef, Schema } from "@/types/content";
 import type { EntryFormValues } from "@/schemas/content";
@@ -31,6 +38,7 @@ export function ModelingSchemaPanel({
   onMove,
   onUpdate,
   notify,
+  remote,
 }: {
   schema: Schema;
   tab: string;
@@ -43,6 +51,7 @@ export function ModelingSchemaPanel({
   onMove: (from: number, to: number) => void;
   onUpdate: (next: Schema, change?: "fields" | "metadata") => void;
   notify: (message: string) => void;
+  remote: boolean;
 }) {
   return (
     <>
@@ -107,6 +116,7 @@ export function ModelingSchemaPanel({
         <HistoryTab
           schema={schema}
           notify={notify}
+          remote={remote}
           onShowPreview={() => onTabChange("Preview")}
         />
       )}
@@ -387,46 +397,189 @@ function HistoryTab({
   schema,
   notify,
   onShowPreview,
+  remote,
 }: {
   schema: Schema;
   notify: (message: string) => void;
   onShowPreview: () => void;
+  remote: boolean;
 }) {
-  return (
-    <div className="max-w-3xl rounded-[10px] border border-line bg-surface p-6">
-      <h2 className="mb-5 font-semibold">Schema history</h2>
-      {Array.from({ length: Math.min(schema.version, 3) }, (_, index) => ({
-        version: schema.version - index,
-        label: index === 0 ? "Current schema" : "Previous version",
-      })).map((item, index) => (
-        <div
-          key={item.version}
-          className="flex items-center justify-between gap-3 border-t border-line py-4"
-        >
-          <div>
-            <p className="text-sm font-medium">
-              v{item.version} · {item.label}
-            </p>
-            <p className="mt-1 text-xs text-subtle">
-              {index === 0
-                ? `Last updated ${formatDate(schema.updatedAt)}`
-                : "Previous definitions are not retained in this prototype"}
-            </p>
-          </div>
-          <Button
-            variant="app"
-            size="app"
-            onClick={() => {
-              notify(
-                "Historical schema selected. Existing content remains unchanged.",
-              );
-              onShowPreview();
-            }}
+  const isComponent = schema.kind === "Component";
+  const [versions, setVersions] = useState<SchemaVersionSummary[]>([]);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [viewed, setViewed] = useState<SchemaVersionDetail | null>(null);
+  const loading = remote && !isComponent && loadedFor !== schema.id;
+
+  useEffect(() => {
+    if (!remote || isComponent) return;
+    let alive = true;
+    listSchemaVersions(schema.id)
+      .then((rows) => {
+        if (!alive) return;
+        setVersions([...rows].sort((a, b) => b.version - a.version));
+        setError("");
+        setLoadedFor(schema.id);
+      })
+      .catch((caught: unknown) => {
+        if (!alive) return;
+        setVersions([]);
+        setError(
+          caught instanceof Error && caught.message
+            ? caught.message
+            : "Schema history could not be loaded.",
+        );
+        setLoadedFor(schema.id);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [remote, isComponent, schema.id]);
+
+  if (!remote) {
+    return (
+      <div className="max-w-3xl rounded-[10px] border border-line bg-surface p-6">
+        <h2 className="mb-5 font-semibold">Schema history</h2>
+        {Array.from({ length: Math.min(schema.version, 3) }, (_, index) => ({
+          version: schema.version - index,
+          label: index === 0 ? "Current schema" : "Previous version",
+        })).map((item, index) => (
+          <div
+            key={item.version}
+            className="flex items-center justify-between gap-3 border-t border-line py-4"
           >
-            View schema
-          </Button>
-        </div>
-      ))}
-    </div>
+            <div>
+              <p className="text-sm font-medium">
+                v{item.version} · {item.label}
+              </p>
+              <p className="mt-1 text-xs text-subtle">
+                {index === 0
+                  ? `Last updated ${formatDate(schema.updatedAt)}`
+                  : "Previous definitions are not retained in this prototype"}
+              </p>
+            </div>
+            <Button
+              variant="app"
+              size="app"
+              onClick={() => {
+                notify(
+                  "Historical schema selected. Existing content remains unchanged.",
+                );
+                onShowPreview();
+              }}
+            >
+              View schema
+            </Button>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (isComponent) {
+    return (
+      <div className="max-w-3xl rounded-[10px] border border-line bg-surface p-6">
+        <h2 className="mb-5 font-semibold">Schema history</h2>
+        <p className="text-sm text-subtle">
+          Component schema history is not exposed by the API. The current
+          definition is v{schema.version}.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="max-w-3xl rounded-[10px] border border-line bg-surface p-6">
+        <h2 className="mb-5 font-semibold">Schema history</h2>
+        {error && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200"
+          >
+            {error}
+          </div>
+        )}
+        {loading && (
+          <p className="text-sm text-subtle">Loading schema history...</p>
+        )}
+        {!loading && !error && versions.length === 0 && (
+          <p className="text-sm text-subtle">No schema versions recorded yet.</p>
+        )}
+        {!loading &&
+          versions.map((item) => (
+            <div
+              key={item.version}
+              className="flex items-center justify-between gap-3 border-t border-line py-4"
+            >
+              <div>
+                <p className="text-sm font-medium">
+                  v{item.version} ·{" "}
+                  {item.version === schema.version
+                    ? "Current schema"
+                    : "Previous version"}
+                </p>
+                <p className="mt-1 text-xs text-subtle">
+                  Stored {formatDate(item.createdAt)}
+                </p>
+              </div>
+              <Button
+                variant="app"
+                size="app"
+                onClick={() => {
+                  void getSchemaVersion(schema.id, item.version)
+                    .then(setViewed)
+                    .catch((caught: unknown) =>
+                      setError(
+                        caught instanceof Error && caught.message
+                          ? caught.message
+                          : "Schema snapshot could not be loaded.",
+                      ),
+                    );
+                }}
+              >
+                View schema
+              </Button>
+            </div>
+          ))}
+      </div>
+      <Modal
+        title={viewed ? `Schema v${viewed.version}` : "Schema snapshot"}
+        open={!!viewed}
+        onOpenChange={(open) => {
+          if (!open) setViewed(null);
+        }}
+      >
+        {viewed && (
+          <div className="space-y-4">
+            <p className="text-xs text-subtle">
+              Stored {formatDate(viewed.createdAt)}
+              {viewed.snapshot.name
+                ? ` · ${viewed.snapshot.name}`
+                : ""}
+            </p>
+            {Array.isArray(viewed.snapshot.fields) ? (
+              <div className="space-y-2">
+                {viewed.snapshot.fields.map((field, index) => (
+                  <div
+                    key={index}
+                    className="flex justify-between rounded-lg border border-line p-3 text-sm"
+                  >
+                    <span>{field.name || field.key || "Field"}</span>
+                    <span className="text-xs text-subtle">
+                      {field.type || "Text"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <pre className="overflow-auto rounded-lg bg-canvas p-4 text-xs">
+                {JSON.stringify(viewed.snapshot, null, 2)}
+              </pre>
+            )}
+          </div>
+        )}
+      </Modal>
+    </>
   );
 }

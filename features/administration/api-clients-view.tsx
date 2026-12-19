@@ -18,24 +18,29 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
-import { createId } from "@/lib/content/values";
+import { ApiError } from "@/lib/api/client";
 import { formatDate, formatRelativeTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
-import type { ApiClient } from "@/types/content";
 
 const scopeOptions = [
   { id: "content:read", label: "Read published content" },
   { id: "media:read", label: "Read media" },
   { id: "menus:read", label: "Read menus" },
+  { id: "settings:read", label: "Read public settings" },
   { id: "content:preview", label: "Preview draft content" },
 ];
 
-function newTokenPrefix(): string {
-  return `forma_${createId().replace(/-/g, "").slice(0, 12)}`;
-}
-
 export function ApiClientsView() {
-  const { apiClients, setApiClients, notify, can } = useWorkspace();
+  const {
+    apiClients,
+    mode,
+    notify,
+    can,
+    createApiClient,
+    updateApiClient,
+    deleteApiClient,
+    rotateApiClient,
+  } = useWorkspace();
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState("");
   const [detailId, setDetailId] = useState("");
@@ -47,19 +52,27 @@ export function ApiClientsView() {
     client.name.toLowerCase().includes(search.toLowerCase()),
   );
 
-  function updateClient(id: string, change: (client: ApiClient) => ApiClient) {
-    void setApiClients((current) =>
-      current.map((client) => (client.id === id ? change(client) : client)),
+  function fail(error: unknown) {
+    notify(
+      error instanceof ApiError
+        ? `${error.code}: ${error.report}`
+        : error instanceof Error
+          ? error.message
+          : "The request failed.",
     );
   }
 
   function toggleScope(id: string, scope: string, checked: boolean) {
-    updateClient(id, (client) => ({
-      ...client,
-      scopes: checked
-        ? Array.from(new Set([...client.scopes, scope]))
-        : client.scopes.filter((item) => item !== scope),
-    }));
+    const client = apiClients.find((item) => item.id === id);
+    if (!client) return;
+    if (!checked && client.scopes.length <= 1) {
+      notify("At least one scope is required.");
+      return;
+    }
+    const scopes = checked
+      ? Array.from(new Set([...client.scopes, scope]))
+      : client.scopes.filter((item) => item !== scope);
+    void updateApiClient(id, { scopes }).catch(fail);
   }
 
   return (
@@ -172,7 +185,7 @@ export function ApiClientsView() {
         </Table>
 
         <div className="border-t border-line p-4 text-xs text-subtle">
-          {visible.length} records · Local prototype
+          {visible.length} records{mode === "http" ? "" : " · Local prototype"}
         </div>
       </Panel>
 
@@ -191,7 +204,7 @@ export function ApiClientsView() {
               <p>Last used {formatRelativeTime(detail.lastUsedAt, now)}</p>
               <p>
                 Token prefix:{" "}
-                <code className="text-xs text-ink">{detail.tokenPrefix}…</code>
+                <code className="text-xs text-ink">{detail.tokenPrefix}</code>
               </p>
             </div>
             <div className="space-y-3 rounded-lg border border-line p-4">
@@ -208,56 +221,63 @@ export function ApiClientsView() {
               ))}
             </div>
             <p className="text-xs text-subtle">
-              Scope changes are saved to this workspace immediately. No write
-              scopes are available for API clients.
+              {mode === "http"
+                ? "Scope changes are saved immediately. Clients can only read public delivery routes."
+                : "Scope changes are saved to this workspace immediately. Clients can only read public delivery routes."}
             </p>
             <div className="flex gap-2">
               <Button
                 variant="brand"
                 size="app"
-                disabled={!can("api-management", "update")}
+                disabled={
+                  !can("api-management", "manage") ||
+                  detail.status === "Revoked"
+                }
                 onClick={() => {
-                  const generated = `forma_demo_${createId().replace(/-/g, "")}`;
-                  updateClient(detail.id, (client) => ({
-                    ...client,
-                    tokenPrefix: generated.slice(0, 18),
-                  }));
-                  setToken(generated);
-                  setDialog("Demo token generated");
+                  void rotateApiClient(detail.id)
+                    .then((result) => {
+                      if (!result.token) return;
+                      setToken(result.token);
+                      setDialog("API client token");
+                    })
+                    .catch(fail);
                 }}
               >
-                Generate demo token
+                Rotate token
               </Button>
               <Button
                 variant="danger"
                 size="app"
+                disabled={
+                  !can("api-management", "delete") ||
+                  detail.status === "Revoked"
+                }
                 onClick={() => setDialog("Revoke client")}
               >
                 Revoke
               </Button>
             </div>
             <code className="block rounded-lg bg-canvas p-3 text-xs">
-              GET /api/content/v1/articles?locale=
-              {detail.scopes.includes("content:preview") ? "draft" : "en"}
+              GET /api/v1/public/articles?locale=en
             </code>
             <p className="text-xs text-subtle">
-              Illustrative endpoint only; no API is connected.
+              Send the token as an Authorization: Bearer header on public API
+              requests.
             </p>
           </div>
         </Modal>
       )}
 
-      {dialog === "Demo token generated" && (
+      {dialog === "API client token" && (
         <Modal
-          title="Demo token generated"
+          title="API client token"
           open
           onOpenChange={() => setDialog("")}
         >
           <div className="space-y-5">
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
-              Copy this demonstration value now. It will not be shown again after
-              you close this dialog. Only the token prefix is stored. It is not a
-              real API credential.
+              Copy this token now. It will not be shown again after you close
+              this dialog. Only the token prefix is stored on the server.
             </div>
             <code className="block rounded-lg border border-line bg-canvas p-4 text-sm break-all">
               {token}
@@ -268,14 +288,14 @@ export function ApiClientsView() {
               onClick={() => {
                 navigator.clipboard
                   ?.writeText(token)
-                  .then(() => notify("Demo token copied"))
+                  .then(() => notify("Token copied"))
                   .catch(() =>
                     notify("Clipboard unavailable; select and copy the token."),
                   );
               }}
             >
               <Icon name="copy" size={16} />
-              Copy demo token
+              Copy token
             </Button>
           </div>
         </Modal>
@@ -286,15 +306,17 @@ export function ApiClientsView() {
           title="Revoke client"
           open
           onOpenChange={() => setDialog("")}
-          description="Confirm revoke client? This changes the local preview state only. No real credentials exist."
+          description="Confirm revoke client? The client is marked Revoked and its token stops working immediately."
           confirmLabel="Confirm"
           danger
           onSubmit={() => {
-            updateClient(detail.id, (client) => ({
-              ...client,
-              status: "Revoked",
-            }));
-            notify("Status updated locally");
+            const target = detail;
+            void deleteApiClient(target.id)
+              .then(() => {
+                notify("API client revoked");
+                setDialog("");
+              })
+              .catch(fail);
           }}
         />
       )}
@@ -304,7 +326,7 @@ export function ApiClientsView() {
           title="Create API client"
           open
           onOpenChange={() => setDialog("")}
-          description="Create a read-only API client for an application. Only a token prefix is stored."
+          description="Create a read-only API client for an application. The bearer token is shown once after creation."
           confirmLabel="Save changes"
           fields={[
             {
@@ -321,24 +343,23 @@ export function ApiClientsView() {
             },
           ]}
           onSubmit={(values) => {
-            const createdAt = new Date().toISOString();
             const expiresAt = new Date(
               Date.now() + 90 * 24 * 60 * 60 * 1000,
             ).toISOString();
-            const next: ApiClient = {
-              id: createId(),
+            void createApiClient({
               name: values.name,
-              description: values.description,
+              description: values.description || undefined,
               scopes: ["content:read"],
-              status: "Active",
-              createdAt,
               expiresAt,
-              lastUsedAt: null,
-              tokenPrefix: newTokenPrefix(),
-            };
-            void setApiClients((current) => [...current, next]);
-            setDetailId(next.id);
-            notify(`${values.name} created`);
+            })
+              .then((result) => {
+                notify(`${values.name} created`);
+                if (result.token) {
+                  setToken(result.token);
+                  setDialog("API client token");
+                }
+              })
+              .catch(fail);
           }}
         />
       )}

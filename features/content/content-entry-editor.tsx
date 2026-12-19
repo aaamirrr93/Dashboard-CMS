@@ -24,6 +24,11 @@ import {
   type EntryFormValues,
 } from "@/schemas/content";
 import { ApiError } from "@/lib/api/client";
+import {
+  getEntryRevision,
+  listEntryRevisions,
+  type EntryRevisionDetail,
+} from "@/lib/api/entry-revisions";
 import type { EntryAction } from "@/lib/content/repository";
 import {
   formatContentValue,
@@ -86,6 +91,7 @@ export function ContentEntryEditor({
   onClose: () => void;
 }) {
   const {
+    mode,
     schemas,
     entries,
     config,
@@ -98,6 +104,7 @@ export function ContentEntryEditor({
     createTranslation,
     reloadEntry,
   } = useWorkspace();
+  const http = mode === "http";
   const [current, setCurrent] = useState(entry);
   const [editorLocale, setEditorLocale] = useState(entry.locale);
   const [translations, setTranslations] = useState<Entry[]>([entry]);
@@ -105,10 +112,13 @@ export function ContentEntryEditor({
   const [formError, setFormError] = useState("");
   const [dialog, setDialog] = useState("");
   const [mediaField, setMediaField] = useState("");
-  const [version, setVersion] = useState(3);
+  const [version, setVersion] = useState(0);
   const [snapshots, setSnapshots] = useState<
     Record<string, ContentValues[]>
   >({});
+  const [revisions, setRevisions] = useState<EntryRevisionDetail[] | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
   const [more, setMore] = useState(false);
   const now = useNow();
 
@@ -261,6 +271,7 @@ export function ContentEntryEditor({
           { ...nextValues },
         ],
       }));
+      if (http) setRevisions(null);
       setCurrent(saved);
       await refreshTranslations(saved.id);
       return saved;
@@ -315,6 +326,42 @@ export function ContentEntryEditor({
   }
 
   const activeSnapshots = snapshots[current.id] || [current.data];
+  const localHistory = activeSnapshots.map((data, index) => ({
+    version: index + 1,
+    status: (index === activeSnapshots.length - 1
+      ? "Draft"
+      : "Published") as Entry["status"],
+    createdBy: current.authorId,
+    createdAt: current.updatedAt,
+    data,
+  }));
+  const history: EntryRevisionDetail[] =
+    http && !isNew
+      ? (revisions ?? [])
+      : localHistory.map((item) => ({
+          ...item,
+          schemaVersion: editorSchema.version,
+        }));
+
+  async function openHistory() {
+    setDialog("Version history");
+    if (!http || isNew) return;
+    setRevisions(null);
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const summaries = await listEntryRevisions(current.id);
+      const details = await Promise.all(
+        summaries.map((item) => getEntryRevision(current.id, item.version)),
+      );
+      details.sort((a, b) => a.version - b.version);
+      setRevisions(details);
+    } catch (error) {
+      setHistoryError(messageFor(error));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
 
   return (
     <>
@@ -377,7 +424,7 @@ export function ContentEntryEditor({
           <Button
             variant="app"
             size="app"
-            onClick={() => setDialog("Version history")}
+            onClick={() => void openHistory()}
           >
             <Icon name="clock" size={16} />
             Version history
@@ -580,46 +627,60 @@ export function ContentEntryEditor({
               Restoring a snapshot creates a new draft; history is never
               overwritten.
             </p>
-            {activeSnapshots.map((snapshot, index) => (
-              <div key={index} className="rounded-lg border border-line p-4">
-                <div className="flex justify-between">
-                  <strong className="text-sm">Version {index + 1}</strong>
-                  <StatusBadge
-                    status={
-                      index === activeSnapshots.length - 1 ? "Draft" : "Published"
-                    }
-                  />
-                </div>
-                <p className="mt-2 text-xs text-subtle">
-                  {userName(current.authorId)} ·{" "}
-                  {index === activeSnapshots.length - 1
-                    ? "Latest snapshot"
-                    : "Previous snapshot"}
-                </p>
-                <div className="mt-4 flex gap-2">
-                  <Button
-                    variant="app"
-                    size="app"
-                    onClick={() => {
-                      setVersion(index);
-                      setDialog("Compare version");
-                    }}
-                  >
-                    Compare
-                  </Button>
-                  <Button
-                    variant="app"
-                    size="app"
-                    onClick={() => {
-                      setVersion(index);
-                      setDialog("Restore version");
-                    }}
-                  >
-                    Restore
-                  </Button>
-                </div>
+            {historyError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200"
+              >
+                {historyError}
               </div>
-            ))}
+            )}
+            {historyLoading && (
+              <p className="text-sm text-subtle">Loading revisions...</p>
+            )}
+            {!historyLoading && history.length === 0 && !historyError && (
+              <p className="text-sm text-subtle">No revisions yet.</p>
+            )}
+            {!historyLoading &&
+              history.map((revision, index) => (
+                <div key={revision.version} className="rounded-lg border border-line p-4">
+                  <div className="flex justify-between">
+                    <strong className="text-sm">
+                      Version {revision.version}
+                    </strong>
+                    <StatusBadge status={revision.status} />
+                  </div>
+                  <p className="mt-2 text-xs text-subtle">
+                    {userName(revision.createdBy)} ·{" "}
+                    {formatDate(revision.createdAt)} ·{" "}
+                    {index === history.length - 1
+                      ? "Latest snapshot"
+                      : "Previous snapshot"}
+                  </p>
+                  <div className="mt-4 flex gap-2">
+                    <Button
+                      variant="app"
+                      size="app"
+                      onClick={() => {
+                        setVersion(index);
+                        setDialog("Compare version");
+                      }}
+                    >
+                      Compare
+                    </Button>
+                    <Button
+                      variant="app"
+                      size="app"
+                      onClick={() => {
+                        setVersion(index);
+                        setDialog("Restore version");
+                      }}
+                    >
+                      Restore
+                    </Button>
+                  </div>
+                </div>
+              ))}
           </div>
         </Modal>
       )}
@@ -628,14 +689,15 @@ export function ContentEntryEditor({
         <Modal title="Compare version" open onOpenChange={() => setDialog("")}>
           <div className="space-y-4">
             <p className="text-sm">
-              Version {version + 1} compared with the current draft
+              Version {history[version]?.version ?? version + 1} compared with
+              the current draft
             </p>
             {editorSchema.fields.map((field) => (
               <div key={field.key} className="border-t border-line py-3">
                 <p className="mb-2 text-sm font-semibold">{field.name}</p>
                 <div className="grid grid-cols-2 gap-3 text-sm">
                   <p className="rounded bg-red-50 p-3 text-red-900 dark:bg-red-500/10 dark:text-red-200">
-                    {formatContentValue(activeSnapshots[version]?.[field.key]) ||
+                    {formatContentValue(history[version]?.data?.[field.key]) ||
                       "Empty"}
                   </p>
                   <p className="rounded bg-emerald-50 p-3 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-200">
@@ -663,10 +725,12 @@ export function ContentEntryEditor({
           description="The selected snapshot will be copied into a new editable draft. Published content and history stay unchanged."
           confirmLabel="Confirm restore"
           onSubmit={() => {
-            form.reset(defaultsFor(editorSchema, activeSnapshots[version]));
-            setCurrent({ ...current, status: "Draft" });
+            const restored = history[version];
+            if (!restored) return;
+            form.reset(defaultsFor(editorSchema, restored.data));
+            if (!http) setCurrent({ ...current, status: "Draft" });
             notify(
-              `Version ${version + 1} restored as a new draft. Save to retain it.`,
+              `Version ${restored.version} restored as a new draft. Save to retain it.`,
             );
           }}
         />

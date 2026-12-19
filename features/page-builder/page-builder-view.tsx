@@ -15,13 +15,11 @@ import { PageHeader, Panel } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
-import { componentSchemas } from "@/lib/seed-data";
+import { ApiError } from "@/lib/api/client";
 import { createBlockId } from "@/lib/content/values";
-
-const componentName = (id: string) =>
-  componentSchemas.find((component) => component.id === id)?.name ?? id;
+import { componentSchemas } from "@/lib/seed-data";
 import { buildFormDefaults, buildFormSchema } from "@/schemas/forms";
-import type { BlockInstance } from "@/types/content";
+import type { BlockInstance, ContentValues } from "@/types/content";
 
 const settingsFields = [
   {
@@ -45,9 +43,9 @@ const settingsFields = [
  * deterministic; blocks added or duplicated at runtime get generated ids.
  */
 const initialBlocks: BlockInstance[] = [
-  "section-hero",
-  "section-rich-text",
-  "section-cta",
+  "sections-hero",
+  "sections-rich-text",
+  "sections-cta",
 ].map((component, index) => ({
   id: `block-initial-${index + 1}`,
   component,
@@ -57,13 +55,65 @@ const initialBlocks: BlockInstance[] = [
 const settingsSchema = buildFormSchema(settingsFields);
 
 export function PageBuilderView() {
-  const { entries, setEntries, notify } = useWorkspace();
-  const [blocks, setBlocks] = useState<BlockInstance[]>(initialBlocks);
+  const { mode, schemas, entries, setEntries, notify, createEntry, updateEntry } =
+    useWorkspace();
+  const http = mode === "http";
+  const components = http
+    ? schemas.filter((item) => item.kind === "Component")
+    : componentSchemas;
+  const pagesSchema = http
+    ? (schemas.find(
+        (item) => item.kind !== "Component" && item.api === "pages",
+      ) ??
+      schemas.find(
+        (item) =>
+          item.kind !== "Component" &&
+          item.fields.some((field) => field.type === "Dynamic Zone"),
+      ))
+    : undefined;
+  const dzField = pagesSchema?.fields.find(
+    (field) => field.type === "Dynamic Zone",
+  );
+  const blockComponents = http
+    ? dzField?.components?.length
+      ? components.filter((component) =>
+          dzField.components?.includes(component.id),
+        )
+      : components
+    : componentSchemas.filter((item) => item.api.startsWith("sections"));
+  const defaultBlocks: BlockInstance[] = http
+    ? blockComponents.slice(0, 3).map((component, index) => ({
+        id: `block-initial-${index + 1}`,
+        component: component.id,
+        fields: { heading: "" },
+      }))
+    : initialBlocks;
+  const componentName = (id: string) =>
+    components.find((component) => component.id === id)?.name ?? id;
+
+  const [customBlocks, setCustomBlocks] = useState<BlockInstance[] | null>(
+    null,
+  );
+  const blocks = customBlocks ?? defaultBlocks;
   const [pageName, setPageName] = useState("About us");
   const [preview, setPreview] = useState(false);
   const [dialog, setDialog] = useState("");
   const [selectedId, setSelectedId] = useState(0);
   const [drag, setDrag] = useState(-1);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [forceNew, setForceNew] = useState(false);
+
+  function updateBlocks(
+    updater:
+      | BlockInstance[]
+      | ((current: BlockInstance[]) => BlockInstance[]),
+  ) {
+    setCustomBlocks((current) => {
+      const base = current ?? defaultBlocks;
+      return typeof updater === "function" ? updater(base) : updater;
+    });
+  }
 
   const form = useForm<Record<string, string>>({
     resolver: zodResolver(settingsSchema),
@@ -75,7 +125,71 @@ export function PageBuilderView() {
     if (to < 0 || to >= blocks.length) return;
     const copy = [...blocks];
     [copy[index], copy[to]] = [copy[to], copy[index]];
-    setBlocks(copy);
+    updateBlocks(copy);
+  }
+
+  async function savePage() {
+    if (!pagesSchema) {
+      setError(
+        "No Pages content type with a Dynamic Zone field is available. Create one in Content Modeling before saving from the Page Builder.",
+      );
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const existing = forceNew
+        ? undefined
+        : entries.find((item) => item.type === pagesSchema.id);
+      const data: ContentValues = { ...(existing?.data ?? {}) };
+      const titleField =
+        pagesSchema.titleField &&
+        pagesSchema.fields.some((field) => field.key === pagesSchema.titleField)
+          ? pagesSchema.titleField
+          : (pagesSchema.fields.find((field) => field.key === "page_name")
+              ?.key ??
+            pagesSchema.fields[0]?.key ??
+            "page_name");
+      data[titleField] = pageName;
+      if (dzField) data[dzField.key] = blocks;
+      const uidField = pagesSchema.fields.find(
+        (field) => field.type === "UID",
+      );
+      const rawSlug = String(form.getValues("slug") ?? pageName);
+      const slugValue =
+        rawSlug
+          .trim()
+          .replace(/^\/+|\/+$/g, "")
+          .replace(/[^A-Za-z0-9_-]+/g, "-") || "page";
+      if (uidField) data[uidField.key] = slugValue;
+      if (existing) {
+        await updateEntry(existing.id, {
+          version: existing.version,
+          data,
+          title: pageName,
+        });
+      } else {
+        await createEntry({
+          type: pagesSchema.id,
+          locale: "en",
+          data,
+          title: pageName,
+          slug: slugValue,
+        });
+      }
+      setForceNew(false);
+      notify("Page draft saved");
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? `${caught.code}: ${caught.report}`
+          : caught instanceof Error
+            ? caught.message
+            : "The page could not be saved.",
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -96,7 +210,12 @@ export function PageBuilderView() {
         <Button
           variant="app"
           size="app"
+          disabled={saving}
           onClick={() => {
+            if (http) {
+              void savePage();
+              return;
+            }
             const entry = entries.find((item) => item.type === "pages");
             if (entry) {
               setEntries((current) =>
@@ -119,7 +238,7 @@ export function PageBuilderView() {
             notify("Page draft saved locally using the content entry model");
           }}
         >
-          Save draft
+          {saving ? "Saving..." : "Save draft"}
         </Button>
         <Button
           variant="brand"
@@ -133,6 +252,15 @@ export function PageBuilderView() {
           Create page
         </Button>
       </PageHeader>
+
+      {error && (
+        <div
+          role="alert"
+          className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200"
+        >
+          {error}
+        </div>
+      )}
 
       <div className="mb-5 flex items-center gap-3 rounded-lg border border-violet-200 bg-brand-soft p-4 text-sm text-brand dark:border-violet-500/30">
         <Icon name="layers" size={19} />
@@ -157,11 +285,17 @@ export function PageBuilderView() {
 
           <div className="mb-5 flex gap-4 border-b border-line pb-4 text-xs text-subtle">
             <span>
-              Dynamic Zone: <code>sections</code>
+              Dynamic Zone: <code>{http ? (dzField?.key ?? "sections") : "sections"}</code>
             </span>
             <span>{blocks.length} blocks</span>
             <span>en</span>
           </div>
+
+          {blocks.length === 0 && (
+            <p className="rounded-lg border border-dashed border-line p-5 text-sm text-subtle">
+              No blocks yet. Add a block from the library.
+            </p>
+          )}
 
           <div className="space-y-4">
             {blocks.map((block, index) => (
@@ -178,9 +312,8 @@ export function PageBuilderView() {
                   <span className="rounded bg-brand-soft p-1.5 text-brand">
                     <Icon
                       name={
-                        componentSchemas.find(
-                          (item) => item.id === block.component,
-                        )?.icon || "layers"
+                        components.find((item) => item.id === block.component)
+                          ?.icon || "layers"
                       }
                       size={16}
                     />
@@ -214,7 +347,7 @@ export function PageBuilderView() {
                         className="inline-flex size-11 shrink-0 items-center justify-center rounded-[7px] text-subtle hover:bg-elevated hover:text-ink"
                         aria-label={`Duplicate ${block.component}`}
                         onClick={() =>
-                          setBlocks((current) => [
+                          updateBlocks((current) => [
                             ...current.slice(0, index + 1),
                             {
                               id: createBlockId(),
@@ -250,9 +383,8 @@ export function PageBuilderView() {
                       </p>
                       <p className="mt-2 text-sm text-subtle">
                         Component:{" "}
-                        {componentSchemas.find(
-                          (item) => item.id === block.component,
-                        )?.api || block.component}{" "}
+                        {components.find((item) => item.id === block.component)
+                          ?.api || block.component}{" "}
                         · version 1
                       </p>
                     </div>
@@ -266,7 +398,7 @@ export function PageBuilderView() {
                         placeholder={`Enter ${componentName(block.component).toLowerCase()} heading...`}
                         value={String(block.fields.heading ?? "")}
                         onChange={(event) =>
-                          setBlocks((current) =>
+                          updateBlocks((current) =>
                             current.map((item) =>
                               item.id === block.id
                                 ? {
@@ -318,9 +450,16 @@ export function PageBuilderView() {
                 </SelectField>
               </FormField>
               <div className="border-t border-line pt-4 text-xs text-subtle">
-                Content type: Pages
+                Content type:{" "}
+                {http
+                  ? (pagesSchema?.name ?? "Pages (not found)")
+                  : "Pages"}
                 <br />
-                <span className="mt-2 block">Schema: pages · v1</span>
+                <span className="mt-2 block">
+                  {http && pagesSchema
+                    ? `Schema: ${pagesSchema.api} · v${pagesSchema.version}`
+                    : "Schema: pages · v1"}
+                </span>
               </div>
             </div>
           </div>
@@ -336,15 +475,18 @@ export function PageBuilderView() {
         open={dialog === "Block library"}
         onOpenChange={() => setDialog("")}
       >
-        <div className="grid gap-3 sm:grid-cols-2">
-          {componentSchemas
-            .filter((item) => item.api.startsWith("sections"))
-            .map((component) => (
+        {blockComponents.length === 0 ? (
+          <p className="text-sm text-subtle">
+            No components are available for this Dynamic Zone.
+          </p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {blockComponents.map((component) => (
               <button
                 key={component.api}
                 type="button"
                 onClick={() => {
-                  setBlocks((current) => [
+                  updateBlocks((current) => [
                     ...current,
                     {
                       id: createBlockId(),
@@ -366,7 +508,8 @@ export function PageBuilderView() {
                 </p>
               </button>
             ))}
-        </div>
+          </div>
+        )}
       </Modal>
 
       {dialog === "Remove block" && (
@@ -374,11 +517,11 @@ export function PageBuilderView() {
           title="Remove block"
           open
           onOpenChange={() => setDialog("")}
-          description={`Remove “${componentName(blocks[selectedId]?.component ?? "")}” from this page? This changes the local page composition only.`}
+          description={`Remove “${componentName(blocks[selectedId]?.component ?? "")}” from this page? This changes the page composition; save the draft to keep the change.`}
           confirmLabel="Confirm"
           danger
           onSubmit={() => {
-            setBlocks((current) =>
+            updateBlocks((current) =>
               current.filter((_, index) => index !== selectedId),
             );
             notify("Block removed");
@@ -391,7 +534,11 @@ export function PageBuilderView() {
           title="Create page"
           open
           onOpenChange={() => setDialog("")}
-          description="Start a new page composition. Blocks and settings are stored in the local prototype."
+          description={
+            http
+              ? "Start a new page composition. Save draft creates a Pages entry."
+              : "Start a new page composition. Blocks and settings are stored in the local prototype."
+          }
           confirmLabel="Create page"
           fields={[
             {
@@ -409,7 +556,8 @@ export function PageBuilderView() {
           ]}
           onSubmit={(values) => {
             setPageName(values.name);
-            setBlocks([]);
+            setForceNew(true);
+            updateBlocks([]);
             form.setValue("slug", values.slug);
             notify("New page composition started");
           }}

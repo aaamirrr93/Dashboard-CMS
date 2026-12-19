@@ -292,6 +292,7 @@ export function ModelingView({ componentMode }: { componentMode: boolean }) {
           onMove={move}
           onUpdate={update}
           notify={notify}
+          remote={remote}
         />
       ) : (
                   <ModelingListView

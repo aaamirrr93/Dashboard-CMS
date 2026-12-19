@@ -93,6 +93,7 @@ export const signInSchema = z.object({
 
 export const resetPasswordSchema = z
   .object({
+    token: z.string().trim().min(1, "Reset token is required"),
     password: z
       .string()
       .min(

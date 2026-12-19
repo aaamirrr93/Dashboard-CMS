@@ -131,6 +131,27 @@ export type UpdateUserInput = {
   active?: boolean;
 };
 
+export type CreateApiClientInput = {
+  name: string;
+  description?: string;
+  scopes: string[];
+  expiresAt?: string;
+};
+
+export type UpdateApiClientInput = {
+  name?: string;
+  description?: string;
+  scopes?: string[];
+  status?: "Active" | "Inactive";
+  expiresAt?: string;
+};
+
+export type ApiClientTokenResult = {
+  client: ApiClient;
+  /** Plaintext bearer token, returned once on create or rotate. */
+  token?: string;
+};
+
 /** Lifecycle actions, mapped onto `/admin/publishing/entries/{id}/*`. */
 export const ENTRY_ACTIONS = [
   "submit",
@@ -233,4 +254,14 @@ export type ContentRepository = {
 
   /** Activity logs (read-only; local mode derives a list from entries). */
   listActivityLogs(): Promise<ActivityLog[]>;
+
+  /** API clients and one-time bearer tokens. */
+  listApiClients(): Promise<ApiClient[]>;
+  createApiClient(input: CreateApiClientInput): Promise<ApiClientTokenResult>;
+  updateApiClient(
+    id: string,
+    input: UpdateApiClientInput,
+  ): Promise<ApiClient>;
+  deleteApiClient(id: string): Promise<void>;
+  rotateApiClient(id: string): Promise<ApiClientTokenResult>;
 };

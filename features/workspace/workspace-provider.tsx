@@ -50,8 +50,15 @@ import {
   refreshUsers as storeRefreshUsers,
   createUser as storeCreateUser,
   updateUser as storeUpdateUser,
+  refreshApiClients as storeRefreshApiClients,
+  createApiClient as storeCreateApiClient,
+  updateApiClient as storeUpdateApiClient,
+  deleteApiClient as storeDeleteApiClient,
+  rotateApiClient as storeRotateApiClient,
 } from "@/lib/workspace-store";
 import type {
+  ApiClientTokenResult,
+  CreateApiClientInput,
   CreateEntryInput,
   CreateMenuInput,
   CreateTranslationInput,
@@ -63,6 +70,7 @@ import type {
   MediaUpdateInput,
   MediaUploadInput,
   PublishingQueueKind,
+  UpdateApiClientInput,
   UpdateEntryInput,
   UpdateMenuInput,
   UpdateUserInput,
@@ -125,6 +133,11 @@ type WorkspaceContextValue = {
   deleteMedia: (id: string) => Promise<void>;
   apiClients: ApiClient[];
   setApiClients: (value: SetStateAction<ApiClient[]>) => Promise<void>;
+  refreshApiClients: () => Promise<void>;
+  createApiClient: (input: CreateApiClientInput) => Promise<ApiClientTokenResult>;
+  updateApiClient: (id: string, input: UpdateApiClientInput) => Promise<ApiClient>;
+  deleteApiClient: (id: string) => Promise<void>;
+  rotateApiClient: (id: string) => Promise<ApiClientTokenResult>;
   webhooks: Webhook[];
   setWebhooks: (value: SetStateAction<Webhook[]>) => Promise<void>;
   createWebhook: (input: CreateWebhookInput) => Promise<WebhookCreateResult>;
@@ -255,6 +268,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       deleteMedia: storeDeleteMedia,
       apiClients,
       setApiClients: storeSetApiClients,
+      refreshApiClients: storeRefreshApiClients,
+      createApiClient: storeCreateApiClient,
+      updateApiClient: storeUpdateApiClient,
+      deleteApiClient: storeDeleteApiClient,
+      rotateApiClient: storeRotateApiClient,
       webhooks,
       setWebhooks: storeSetWebhooks,
       createWebhook: storeCreateWebhook,

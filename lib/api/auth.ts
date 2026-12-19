@@ -51,6 +51,41 @@ export async function logoutRequest(): Promise<void> {
   }
 }
 
+/** POST /auth/forgot-password; always accepted by the backend. */
+export async function forgotPasswordRequest(email: string): Promise<void> {
+  await apiRequest("/auth/forgot-password", {
+    method: "POST",
+    body: { email: email.trim() },
+  });
+}
+
+/** POST /auth/reset-password; consumes a single-use reset token. */
+export async function resetPasswordRequest(input: {
+  token: string;
+  password: string;
+}): Promise<void> {
+  await apiRequest("/auth/reset-password", {
+    method: "POST",
+    body: { token: input.token.trim(), password: input.password },
+  });
+  resetCsrfToken();
+}
+
+/**
+ * POST /auth/change-password; the backend revokes all sessions and clears the
+ * cookies, so the caller must end the local session and return to sign-in.
+ */
+export async function changePasswordRequest(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<void> {
+  await apiRequest("/auth/change-password", {
+    method: "POST",
+    body: input,
+  });
+  resetCsrfToken();
+}
+
 /** GET /auth/me: the signed-in user with role and effective permissions. */
 export async function fetchSession(): Promise<Session> {
   const data = await apiRequest<CurrentUserDto>("/auth/me");

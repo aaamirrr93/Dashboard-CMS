@@ -26,7 +26,9 @@ import {
   type WorkspaceSeed,
 } from "./migrations";
 import type {
+  ApiClientTokenResult,
   ContentRepository,
+  CreateApiClientInput,
   CreateEntryInput,
   CreateMenuInput,
   CreateTranslationInput,
@@ -39,6 +41,7 @@ import type {
   MediaUpdateInput,
   MediaUploadInput,
   PublishingQueueKind,
+  UpdateApiClientInput,
   UpdateEntryInput,
   UpdateMenuInput,
   UpdateUserInput,
@@ -866,6 +869,94 @@ export function createLocalStorageRepository(
     async listActivityLogs(): Promise<ActivityLog[]> {
       // Local mode builds its event list in the view from entries and toasts.
       return [];
+    },
+
+    async listApiClients(): Promise<ApiClient[]> {
+      return load().apiClients;
+    },
+
+    async createApiClient(
+      input: CreateApiClientInput,
+    ): Promise<ApiClientTokenResult> {
+      const current = load();
+      const id = createId();
+      const prefix = `fca_local_${id.replace(/-/g, "").slice(0, 8)}`;
+      const client: ApiClient = {
+        id,
+        name: input.name,
+        description: input.description ?? "",
+        scopes: input.scopes,
+        status: "Active",
+        createdAt: new Date().toISOString(),
+        expiresAt: input.expiresAt ?? null,
+        lastUsedAt: null,
+        tokenPrefix: prefix,
+      };
+      save("apiClients", [...current.apiClients, client]);
+      return { client, token: `${prefix}_local_preview_secret` };
+    },
+
+    async updateApiClient(
+      id: string,
+      input: UpdateApiClientInput,
+    ): Promise<ApiClient> {
+      const current = load();
+      const existing = current.apiClients.find((client) => client.id === id);
+      if (!existing) {
+        throw new ApiError({
+          status: 404,
+          code: "NOT_FOUND",
+          message: "This API client no longer exists.",
+        });
+      }
+      const updated: ApiClient = {
+        ...existing,
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.description !== undefined
+          ? { description: input.description }
+          : {}),
+        ...(input.scopes !== undefined ? { scopes: input.scopes } : {}),
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+      };
+      save(
+        "apiClients",
+        current.apiClients.map((client) =>
+          client.id === id ? updated : client,
+        ),
+      );
+      return updated;
+    },
+
+    async deleteApiClient(id: string): Promise<void> {
+      const current = load();
+      save(
+        "apiClients",
+        current.apiClients.map((client) =>
+          client.id === id ? { ...client, status: "Revoked" } : client,
+        ),
+      );
+    },
+
+    async rotateApiClient(id: string): Promise<ApiClientTokenResult> {
+      const current = load();
+      const existing = current.apiClients.find((client) => client.id === id);
+      if (!existing) {
+        throw new ApiError({
+          status: 404,
+          code: "NOT_FOUND",
+          message: "This API client no longer exists.",
+        });
+      }
+      const prefix = `fca_local_${createId().replace(/-/g, "").slice(0, 8)}`;
+      const updated: ApiClient = { ...existing, tokenPrefix: prefix };
+      save(
+        "apiClients",
+        current.apiClients.map((client) =>
+          client.id === id ? updated : client,
+        ),
+      );
+      return { client: updated, token: `${prefix}_local_preview_secret` };
     },
   };
 }

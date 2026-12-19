@@ -72,6 +72,7 @@ const AUTH_PATHS = [
   "/auth/logout",
   "/auth/forgot-password",
   "/auth/reset-password",
+  "/auth/change-password",
 ];
 
 export type RequestOptions = {
