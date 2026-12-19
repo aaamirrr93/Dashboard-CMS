@@ -248,16 +248,21 @@ export type MenuItem = {
   id: string;
   label: string;
   href: string;
+  entryId?: string | null;
   children: MenuItem[];
 };
 
 export type MenuDefinition = {
   id: string;
+  /** Stable menu key (`uid`); equal to `id` in HTTP mode. */
+  uid?: string;
   name: string;
   description?: string;
   locale: string;
   items: MenuItem[];
   updatedAt?: string;
+  /** Optimistic concurrency counter reported by the backend. */
+  version?: number;
 };
 
 export const API_CLIENT_STATUSES = ["Active", "Inactive", "Revoked"] as const;
@@ -310,6 +315,18 @@ export type WorkspaceUser = {
   createdAt: string;
   updatedAt: string;
   lastLoginAt?: string;
+};
+
+export type ActivityLog = {
+  id: string;
+  actorId: string | null;
+  actorLabel: string;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  summary: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
 };
 
 export type WorkspaceSettings = {

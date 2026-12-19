@@ -19,13 +19,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useWorkspace } from "@/features/workspace/workspace-provider";
-import { createId } from "@/lib/content/values";
 import { formatDate, formatRelativeTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
-import type { WorkspaceUser } from "@/types/content";
 
 export function UsersView() {
-  const { notify, config, setConfig, can } = useWorkspace();
+  const { notify, config, mode, can, createUser, updateUser } = useWorkspace();
   const users = config.users;
   const roleNames = config.roles.map((role) => role.name);
   const roleName = (roleId: string) =>
@@ -146,7 +144,7 @@ export function UsersView() {
         </Table>
 
         <div className="border-t border-line p-4 text-xs text-subtle">
-          {visible.length} records · Local prototype
+          {visible.length} records{mode === "http" ? "" : " · Local prototype"}
         </div>
       </Panel>
 
@@ -186,16 +184,12 @@ export function UsersView() {
                 size="app"
                 disabled={!can("users", "update")}
                 onClick={() => {
-                  void setConfig((current) => ({
-                    ...current,
-                    users: current.users.map((user) =>
-                      user.id === detailId
-                        ? { ...user, roleId: assignedRole }
-                        : user,
-                    ),
-                  }));
-                  notify("Role assignment updated");
-                  setDialog("");
+                  void updateUser(detailId, { roleId: assignedRole })
+                    .then(() => {
+                      notify("Role assignment updated");
+                      setDialog("");
+                    })
+                    .catch(() => {});
                 }}
               >
                 Save role
@@ -226,15 +220,11 @@ export function UsersView() {
           confirmLabel="Confirm"
           danger={dialog === "Deactivate user"}
           onSubmit={() => {
-            void setConfig((current) => ({
-              ...current,
-              users: current.users.map((user) =>
-                user.id === detailId
-                  ? { ...user, active: !user.active }
-                  : user,
-              ),
-            }));
-            notify("User status updated");
+            const nextActive = !detail?.active;
+            if (!detail) return;
+            void updateUser(detail.id, { active: nextActive })
+              .then(() => notify("User status updated"))
+              .catch(() => {});
           }}
         />
       )}
@@ -244,7 +234,11 @@ export function UsersView() {
           title="Invite user"
           open
           onOpenChange={() => setDialog("")}
-          description="Prototype only. No invitation email is sent; the password is validated but not stored."
+          description={
+            mode === "http"
+              ? "Create an account on this workspace. No invitation email is sent. The password must meet the security policy."
+              : "Prototype only. No invitation email is sent; the password is validated but not stored."
+          }
           confirmLabel="Save changes"
           fields={[
             {
@@ -277,24 +271,18 @@ export function UsersView() {
             },
           ]}
           onSubmit={(values) => {
-            const now = new Date().toISOString();
-            const next: WorkspaceUser = {
-              id: createId(),
-              name: values.name,
+            const name = values.name;
+            void createUser({
+              name,
               email: values.email,
+              password: values.password,
               roleId:
                 config.roles.find((role) => role.name === values.role)?.id ??
                 config.roles[0]?.id ??
                 "author",
-              active: true,
-              createdAt: now,
-              updatedAt: now,
-            };
-            void setConfig((current) => ({
-              ...current,
-              users: [...current.users, next],
-            }));
-            notify(`${values.name} invited`);
+            })
+              .then(() => notify(`${name} invited`))
+              .catch(() => {});
           }}
         />
       )}

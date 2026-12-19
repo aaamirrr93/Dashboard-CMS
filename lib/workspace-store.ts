@@ -6,14 +6,18 @@ import type {
   ApiClient,
   Asset,
   Entry,
+  MenuDefinition,
   RoleId,
   Schema,
   Webhook,
   WorkspaceConfig,
+  WorkspaceUser,
 } from "@/types/content";
 import type {
   CreateEntryInput,
+  CreateMenuInput,
   CreateTranslationInput,
+  CreateUserInput,
   CreateWebhookInput,
   EntryAction,
   EntryActionOptions,
@@ -22,6 +26,8 @@ import type {
   MediaUploadInput,
   PublishingQueueKind,
   UpdateEntryInput,
+  UpdateMenuInput,
+  UpdateUserInput,
   UpdateWebhookInput,
   WebhookCreateResult,
 } from "@/lib/content/repository";
@@ -511,5 +517,83 @@ export function redeliverWebhook(deliveryId: string): Promise<void> {
     const next = await getContentRepository(workspaceSeed).listWebhooks();
     webhooksBuffer = next;
     publish({ webhooks: next });
+  });
+}
+
+function publishConfig(patch: Partial<WorkspaceConfig>): void {
+  const next = { ...(configBuffer ?? state.config), ...patch };
+  configBuffer = next;
+  publish({ config: next });
+}
+
+export function refreshMenus(): Promise<void> {
+  return enqueueResource(async () => {
+    const menus = await getContentRepository(workspaceSeed).listMenus();
+    publishConfig({ menus });
+  });
+}
+
+export function createMenu(
+  input: CreateMenuInput,
+): Promise<MenuDefinition> {
+  return enqueueResource(async () => {
+    const created = await getContentRepository(workspaceSeed).createMenu(input);
+    const menus = [...(configBuffer ?? state.config).menus, created];
+    publishConfig({ menus });
+    return created;
+  });
+}
+
+export function updateMenu(
+  uid: string,
+  input: UpdateMenuInput,
+): Promise<MenuDefinition> {
+  return enqueueResource(async () => {
+    const saved = await getContentRepository(workspaceSeed).updateMenu(uid, input);
+    const menus = (configBuffer ?? state.config).menus.map((menu) =>
+      menu.id === saved.id ? saved : menu,
+    );
+    publishConfig({ menus });
+    return saved;
+  });
+}
+
+export function deleteMenu(uid: string): Promise<void> {
+  return enqueueResource(async () => {
+    await getContentRepository(workspaceSeed).deleteMenu(uid);
+    const menus = (configBuffer ?? state.config).menus.filter(
+      (menu) => menu.id !== uid && menu.uid !== uid,
+    );
+    publishConfig({ menus });
+  });
+}
+
+export function refreshUsers(): Promise<void> {
+  return enqueueResource(async () => {
+    const users = await getContentRepository(workspaceSeed).listUsers();
+    publishConfig({ users });
+  });
+}
+
+export function createUser(input: CreateUserInput): Promise<WorkspaceUser> {
+  return enqueueResource(async () => {
+    const created = await getContentRepository(workspaceSeed).createUser(input);
+    const users = [...(configBuffer ?? state.config).users, created];
+    publishConfig({ users });
+    return created;
+  });
+}
+
+export function updateUser(
+  id: string,
+  input: UpdateUserInput,
+): Promise<WorkspaceUser> {
+  return enqueueResource(async () => {
+    const saved = await getContentRepository(workspaceSeed).updateUser(id, input);
+    const users = (configBuffer ?? state.config).users.map((user) =>
+      user.id === saved.id ? saved : user,
+    );
+    publishConfig({ users });
+    return saved;
   });
 }

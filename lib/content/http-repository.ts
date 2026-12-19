@@ -1,5 +1,18 @@
 import { apiRequest } from "@/lib/api/client";
+import { listActivityLogs as apiListActivityLogs } from "@/lib/api/activity-logs";
+import {
+  createMenu as apiCreateMenu,
+  deleteMenu as apiDeleteMenu,
+  listMenus as apiListMenus,
+  updateMenu as apiUpdateMenu,
+} from "@/lib/api/menus";
+import {
+  createUser as apiCreateUser,
+  listUsers as apiListUsers,
+  updateUser as apiUpdateUser,
+} from "@/lib/api/users";
 import type {
+  ActivityLog,
   ApiClient,
   ContentValues,
   Entry,
@@ -8,6 +21,7 @@ import type {
   Locale,
   LocaleDirection,
   MediaKind,
+  MenuDefinition,
   RoleId,
   Schema,
   Webhook,
@@ -15,12 +29,15 @@ import type {
   WorkspaceConfig,
   WorkspaceSettings,
   WorkspaceSnapshot,
+  WorkspaceUser,
 } from "@/types/content";
 import { WORKSPACE_VERSION, type WorkspaceSeed } from "./migrations";
 import type {
   ContentRepository,
   CreateEntryInput,
+  CreateMenuInput,
   CreateTranslationInput,
+  CreateUserInput,
   CreateWebhookInput,
   EntryAction,
   EntryActionOptions,
@@ -30,6 +47,8 @@ import type {
   MediaUploadInput,
   PublishingQueueKind,
   UpdateEntryInput,
+  UpdateMenuInput,
+  UpdateUserInput,
   UpdateWebhookInput,
   WebhookCreateResult,
 } from "./repository";
@@ -378,13 +397,21 @@ export function createHttpRepository(seed: WorkspaceSeed): ContentRepository {
       ]);
       // A role without these permissions still loads content; each resource
       // falls back to the seed value on its own.
-      const [localeResult, settingsResult, webhookResult, mediaResult] =
-        await Promise.allSettled([
-          apiRequest<LocaleDto[]>("/admin/locales"),
-          apiRequest<SettingsDto>("/admin/settings"),
-          apiRequest<WebhookDto[]>("/admin/webhooks"),
-          readAllPages<MediaDto>("/admin/media"),
-        ]);
+      const [
+        localeResult,
+        settingsResult,
+        webhookResult,
+        mediaResult,
+        menuResult,
+        userResult,
+      ] = await Promise.allSettled([
+        apiRequest<LocaleDto[]>("/admin/locales"),
+        apiRequest<SettingsDto>("/admin/settings"),
+        apiRequest<WebhookDto[]>("/admin/webhooks"),
+        readAllPages<MediaDto>("/admin/media"),
+        apiListMenus(),
+        apiListUsers(),
+      ]);
       let locales = seed.config.locales;
       if (localeResult.status === "fulfilled") {
         locales = localeResult.value.map(toLocale);
@@ -402,6 +429,14 @@ export function createHttpRepository(seed: WorkspaceSeed): ContentRepository {
         mediaResult.status === "fulfilled"
           ? mediaResult.value.map(toMedia)
           : seed.assets;
+      const menus =
+        menuResult.status === "fulfilled"
+          ? menuResult.value
+          : seed.config.menus;
+      const users =
+        userResult.status === "fulfilled"
+          ? userResult.value
+          : seed.config.users;
       lastLocales = locales;
       lastSettings = settings;
       return {
@@ -411,7 +446,7 @@ export function createHttpRepository(seed: WorkspaceSeed): ContentRepository {
         assets,
         apiClients: seed.apiClients,
         webhooks,
-        config: { ...seed.config, locales, settings },
+        config: { ...seed.config, locales, settings, menus, users },
         role: seed.config.roles[0]?.id ?? "",
         migrations: [],
       };
@@ -751,6 +786,42 @@ export function createHttpRepository(seed: WorkspaceSeed): ContentRepository {
         { method: "DELETE" },
       );
       lastLocales = lastLocales.filter((item) => item.code !== code);
+    },
+
+    listMenus(): Promise<MenuDefinition[]> {
+      return apiListMenus();
+    },
+
+    createMenu(input: CreateMenuInput): Promise<MenuDefinition> {
+      return apiCreateMenu(input);
+    },
+
+    updateMenu(
+      uid: string,
+      input: UpdateMenuInput,
+    ): Promise<MenuDefinition> {
+      return apiUpdateMenu(uid, input);
+    },
+
+    deleteMenu(uid: string): Promise<void> {
+      return apiDeleteMenu(uid);
+    },
+
+    listUsers(): Promise<WorkspaceUser[]> {
+      return apiListUsers();
+    },
+
+    async createUser(input: CreateUserInput): Promise<WorkspaceUser> {
+      const result = await apiCreateUser(input);
+      return result.user;
+    },
+
+    updateUser(id: string, input: UpdateUserInput): Promise<WorkspaceUser> {
+      return apiUpdateUser(id, input);
+    },
+
+    async listActivityLogs(): Promise<ActivityLog[]> {
+      return apiListActivityLogs({ page: 1, size: 100, sort: "createdAt,desc" });
     },
   };
 }

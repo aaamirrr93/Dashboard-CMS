@@ -69,7 +69,15 @@ function buildMenuItems(flat: string[], menu: MenuDefinition): MenuItem[] {
 }
 
 export function MenusView() {
-  const { notify, config, setConfig } = useWorkspace();
+  const {
+    notify,
+    config,
+    mode,
+    can,
+    createMenu,
+    updateMenu,
+    deleteMenu,
+  } = useWorkspace();
   const menus = config.menus;
   const [items, setItems] = useState<string[]>(() =>
     flattenItems(config.menus[0]?.items ?? []),
@@ -181,7 +189,7 @@ export function MenusView() {
         </Table>
 
         <div className="border-t border-line p-4 text-xs text-subtle">
-          {visible.length} records · Local prototype
+          {visible.length} records{mode === "http" ? "" : " · Local prototype"}
         </div>
       </Panel>
 
@@ -279,23 +287,33 @@ export function MenusView() {
                 </div>
               ))}
             </div>
-            <div className="mt-5 flex justify-end">
+            <div className="mt-5 flex items-center justify-between gap-2">
+              <Button
+                variant="danger"
+                size="app"
+                disabled={!can("menus", "delete")}
+                onClick={() => setDialog("Delete menu")}
+              >
+                <Icon name="trash" size={16} />
+                Delete menu
+              </Button>
               <Button
                 variant="brand"
                 size="app"
+                disabled={!can("menus", "update")}
                 onClick={() => {
                   if (!currentMenu) return;
-                  const nextItems = buildMenuItems(items, currentMenu);
-                  void setConfig((current) => ({
-                    ...current,
-                    menus: current.menus.map((menu) =>
-                      menu.id === currentMenu.id
-                        ? { ...menu, items: nextItems }
-                        : menu,
-                    ),
-                  }));
-                  notify(`${currentMenu.name} saved`);
-                  setDialog("");
+                  const target = currentMenu;
+                  const nextItems = buildMenuItems(items, target);
+                  void updateMenu(target.id, {
+                    items: nextItems,
+                    version: target.version,
+                  })
+                    .then(() => {
+                      notify(`${target.name} saved`);
+                      setDialog("");
+                    })
+                    .catch(() => {});
                 }}
               >
                 Save menu
@@ -303,6 +321,27 @@ export function MenusView() {
             </div>
           </div>
         </Modal>
+      )}
+
+      {dialog === "Delete menu" && currentMenu && (
+        <ConfirmDialog
+          title="Delete menu"
+          open
+          onOpenChange={() => setDialog("")}
+          description={`Delete ${currentMenu.name}? This cannot be undone.`}
+          confirmLabel="Delete menu"
+          danger
+          onSubmit={() => {
+            const target = currentMenu;
+            void deleteMenu(target.id)
+              .then(() => {
+                notify(`${target.name} deleted`);
+                setDetail("");
+                setItems([]);
+              })
+              .catch(() => {});
+          }}
+        />
       )}
 
       {dialog === "Remove menu item" && (
@@ -344,18 +383,14 @@ export function MenusView() {
             },
           ]}
           onSubmit={(values) => {
-            const next: MenuDefinition = {
-              id: `menu-${values.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+            void createMenu({
               name: values.name,
               description: values.description || undefined,
               locale: config.settings.defaultLocale,
               items: [],
-            };
-            void setConfig((current) => ({
-              ...current,
-              menus: [...current.menus, next],
-            }));
-            notify(`${values.name} created`);
+            })
+              .then(() => notify(`${values.name} created`))
+              .catch(() => {});
           }}
         />
       )}

@@ -1,15 +1,18 @@
 import { ApiError } from "@/lib/api/client";
 import type {
+  ActivityLog,
   ApiClient,
   Entry,
   EntryStatus,
   Locale,
+  MenuDefinition,
   RoleId,
   Schema,
   Webhook,
   WorkspaceConfig,
   WorkspaceSettings,
   WorkspaceSnapshot,
+  WorkspaceUser,
 } from "@/types/content";
 import {
   CORRUPT_BACKUP_KEY,
@@ -25,7 +28,9 @@ import {
 import type {
   ContentRepository,
   CreateEntryInput,
+  CreateMenuInput,
   CreateTranslationInput,
+  CreateUserInput,
   CreateWebhookInput,
   EntryAction,
   EntryActionOptions,
@@ -35,6 +40,8 @@ import type {
   MediaUploadInput,
   PublishingQueueKind,
   UpdateEntryInput,
+  UpdateMenuInput,
+  UpdateUserInput,
   UpdateWebhookInput,
   WebhookCreateResult,
 } from "./repository";
@@ -709,6 +716,156 @@ export function createLocalStorageRepository(
         ...current.config,
         locales: current.config.locales.filter((item) => item.code !== code),
       });
+    },
+
+    async listMenus(): Promise<MenuDefinition[]> {
+      return load().config.menus;
+    },
+
+    async createMenu(input: CreateMenuInput): Promise<MenuDefinition> {
+      const current = load();
+      const base = input.name
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+      const uid = `menu-${base || "menu"}`;
+      const taken = new Set(current.config.menus.map((menu) => menu.id));
+      let id = uid;
+      let suffix = 2;
+      while (taken.has(id)) {
+        id = `${uid}-${suffix}`;
+        suffix += 1;
+      }
+      const menu: MenuDefinition = {
+        id,
+        uid: id,
+        name: input.name,
+        locale: input.locale,
+        items: input.items,
+        updatedAt: new Date().toISOString(),
+        version: 1,
+      };
+      if (input.description) menu.description = input.description;
+      save("config", {
+        ...current.config,
+        menus: [...current.config.menus, menu],
+      });
+      return menu;
+    },
+
+    async updateMenu(
+      uid: string,
+      input: UpdateMenuInput,
+    ): Promise<MenuDefinition> {
+      const current = load();
+      const existing = current.config.menus.find(
+        (menu) => menu.id === uid || menu.uid === uid,
+      );
+      if (!existing) {
+        throw new ApiError({
+          status: 404,
+          code: "MENU_NOT_FOUND",
+          message: "This menu no longer exists.",
+        });
+      }
+      if (
+        input.version !== undefined &&
+        existing.version !== undefined &&
+        input.version !== existing.version
+      ) {
+        throw new ApiError({
+          status: 409,
+          code: "CONCURRENT_MODIFICATION",
+          message: "This menu changed since you opened it. Reload it and try again.",
+        });
+      }
+      const saved: MenuDefinition = {
+        ...existing,
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.description !== undefined
+          ? { description: input.description }
+          : {}),
+        ...(input.locale !== undefined ? { locale: input.locale } : {}),
+        ...(input.items !== undefined ? { items: input.items } : {}),
+        updatedAt: new Date().toISOString(),
+        version: (existing.version ?? 1) + 1,
+      };
+      save("config", {
+        ...current.config,
+        menus: current.config.menus.map((menu) =>
+          menu.id === existing.id ? saved : menu,
+        ),
+      });
+      return saved;
+    },
+
+    async deleteMenu(uid: string): Promise<void> {
+      const current = load();
+      save("config", {
+        ...current.config,
+        menus: current.config.menus.filter(
+          (menu) => menu.id !== uid && menu.uid !== uid,
+        ),
+      });
+    },
+
+    async listUsers(): Promise<WorkspaceUser[]> {
+      return load().config.users;
+    },
+
+    async createUser(input: CreateUserInput): Promise<WorkspaceUser> {
+      const current = load();
+      const now = new Date().toISOString();
+      const user: WorkspaceUser = {
+        id: createId(),
+        name: input.name,
+        email: input.email,
+        roleId: input.roleId,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      save("config", {
+        ...current.config,
+        users: [...current.config.users, user],
+      });
+      return user;
+    },
+
+    async updateUser(
+      id: string,
+      input: UpdateUserInput,
+    ): Promise<WorkspaceUser> {
+      const current = load();
+      const existing = current.config.users.find((user) => user.id === id);
+      if (!existing) {
+        throw new ApiError({
+          status: 404,
+          code: "USER_NOT_FOUND",
+          message: "This user no longer exists.",
+        });
+      }
+      const updated: WorkspaceUser = {
+        ...existing,
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.email !== undefined ? { email: input.email } : {}),
+        ...(input.roleId !== undefined ? { roleId: input.roleId } : {}),
+        ...(input.active !== undefined ? { active: input.active } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      save("config", {
+        ...current.config,
+        users: current.config.users.map((user) =>
+          user.id === id ? updated : user,
+        ),
+      });
+      return updated;
+    },
+
+    async listActivityLogs(): Promise<ActivityLog[]> {
+      // Local mode builds its event list in the view from entries and toasts.
+      return [];
     },
   };
 }

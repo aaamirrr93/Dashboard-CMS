@@ -1,4 +1,5 @@
 import type {
+  ActivityLog,
   ApiClient,
   Asset,
   ContentValues,
@@ -6,12 +7,14 @@ import type {
   Locale,
   LocaleDirection,
   MediaKind,
+  MenuDefinition,
   RoleId,
   Schema,
   Webhook,
   WorkspaceConfig,
   WorkspaceSettings,
   WorkspaceSnapshot,
+  WorkspaceUser,
 } from "@/types/content";
 
 /** A new entry as accepted by `POST /admin/entries`. */
@@ -96,6 +99,36 @@ export type LocaleInput = {
   direction: LocaleDirection;
   fallback: string | null;
   enabled: boolean;
+};
+
+export type CreateMenuInput = {
+  name: string;
+  description?: string;
+  locale: string;
+  items: MenuDefinition["items"];
+};
+
+export type UpdateMenuInput = {
+  name?: string;
+  description?: string;
+  locale?: string;
+  items?: MenuDefinition["items"];
+  version?: number;
+};
+
+export type CreateUserInput = {
+  name: string;
+  email: string;
+  /** Local preview ignores the password; HTTP mode sends it to the backend. */
+  password?: string;
+  roleId: string;
+};
+
+export type UpdateUserInput = {
+  name?: string;
+  email?: string;
+  roleId?: string;
+  active?: boolean;
 };
 
 /** Lifecycle actions, mapped onto `/admin/publishing/entries/{id}/*`. */
@@ -186,4 +219,18 @@ export type ContentRepository = {
     input: Partial<Omit<LocaleInput, "code">>,
   ): Promise<Locale>;
   deleteLocale(code: string): Promise<void>;
+
+  /** Menus. */
+  listMenus(): Promise<MenuDefinition[]>;
+  createMenu(input: CreateMenuInput): Promise<MenuDefinition>;
+  updateMenu(uid: string, input: UpdateMenuInput): Promise<MenuDefinition>;
+  deleteMenu(uid: string): Promise<void>;
+
+  /** Users. */
+  listUsers(): Promise<WorkspaceUser[]>;
+  createUser(input: CreateUserInput): Promise<WorkspaceUser>;
+  updateUser(id: string, input: UpdateUserInput): Promise<WorkspaceUser>;
+
+  /** Activity logs (read-only; local mode derives a list from entries). */
+  listActivityLogs(): Promise<ActivityLog[]>;
 };

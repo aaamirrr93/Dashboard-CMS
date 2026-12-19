@@ -43,10 +43,19 @@ import {
   testWebhook as storeTestWebhook,
   redeliverWebhook as storeRedeliverWebhook,
   refreshWebhooks as storeRefreshWebhooks,
+  refreshMenus as storeRefreshMenus,
+  createMenu as storeCreateMenu,
+  updateMenu as storeUpdateMenu,
+  deleteMenu as storeDeleteMenu,
+  refreshUsers as storeRefreshUsers,
+  createUser as storeCreateUser,
+  updateUser as storeUpdateUser,
 } from "@/lib/workspace-store";
 import type {
   CreateEntryInput,
+  CreateMenuInput,
   CreateTranslationInput,
+  CreateUserInput,
   CreateWebhookInput,
   EntryAction,
   EntryActionOptions,
@@ -55,6 +64,8 @@ import type {
   MediaUploadInput,
   PublishingQueueKind,
   UpdateEntryInput,
+  UpdateMenuInput,
+  UpdateUserInput,
   UpdateWebhookInput,
   WebhookCreateResult,
 } from "@/lib/content/repository";
@@ -73,11 +84,13 @@ import type { SessionUser } from "@/lib/api/auth";
 import type {
   ApiClient,
   Asset,
+  MenuDefinition,
   PermissionAction,
   PermissionModule,
   Webhook,
   WorkspaceConfig,
   WorkspaceRole,
+  WorkspaceUser,
 } from "@/types/content";
 import type { Entry, Role, Schema } from "@/types/workspace";
 
@@ -120,6 +133,13 @@ type WorkspaceContextValue = {
   testWebhook: (id: string) => Promise<void>;
   redeliverWebhook: (deliveryId: string) => Promise<void>;
   refreshWebhooks: () => Promise<void>;
+  refreshMenus: () => Promise<void>;
+  createMenu: (input: CreateMenuInput) => Promise<MenuDefinition>;
+  updateMenu: (uid: string, input: UpdateMenuInput) => Promise<MenuDefinition>;
+  deleteMenu: (uid: string) => Promise<void>;
+  refreshUsers: () => Promise<void>;
+  createUser: (input: CreateUserInput) => Promise<WorkspaceUser>;
+  updateUser: (id: string, input: UpdateUserInput) => Promise<WorkspaceUser>;
   config: WorkspaceConfig;
   setConfig: (value: SetStateAction<WorkspaceConfig>) => Promise<void>;
   role: Role;
@@ -243,6 +263,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       testWebhook: storeTestWebhook,
       redeliverWebhook: storeRedeliverWebhook,
       refreshWebhooks: storeRefreshWebhooks,
+      refreshMenus: storeRefreshMenus,
+      createMenu: storeCreateMenu,
+      updateMenu: storeUpdateMenu,
+      deleteMenu: storeDeleteMenu,
+      refreshUsers: storeRefreshUsers,
+      createUser: storeCreateUser,
+      updateUser: storeUpdateUser,
       config: effectiveConfig,
       setConfig: storeSetConfig,
       role: roleDefinition?.id ?? role,
